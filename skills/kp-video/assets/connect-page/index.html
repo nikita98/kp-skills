@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Подключение сервисов — kp-video</title>
+<style>
+  :root { --bg:#f6f4f1; --card:#fff; --ink:#1d1b19; --mute:#6d6862; --line:#e4dfd8; --ok:#1f7a4d; --bad:#b3261e; --acc:#7a1f2b; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width:760px; margin:0 auto; padding:32px 20px 60px; }
+  h1 { font-size:26px; margin:0 0 6px; }
+  p.lead { color:var(--mute); margin:0 0 24px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:18px 20px; margin:0 0 14px; }
+  .head { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+  .head h2 { font-size:19px; margin:0; }
+  .tag { font-size:12px; padding:2px 8px; border-radius:20px; background:#f0ebe4; color:var(--mute); }
+  .tag.req { background:#f6e3e5; color:var(--acc); }
+  .status { margin-left:auto; font-size:14px; font-weight:600; }
+  .status.ok { color:var(--ok); } .status.bad { color:var(--bad); } .status.none { color:var(--mute); font-weight:400; }
+  .why { margin:8px 0 6px; }
+  ol { margin:6px 0 10px; padding-left:22px; color:#3a3632; }
+  .cost { font-size:14px; color:var(--mute); margin:0 0 10px; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; }
+  input { flex:1 1 280px; min-width:0; font:15px ui-monospace, Menlo, Consolas, monospace; padding:10px 12px; border:1px solid var(--line); border-radius:8px; }
+  button, a.btn { font:600 15px system-ui, sans-serif; padding:10px 16px; border-radius:8px; border:1px solid var(--acc); background:var(--acc); color:#fff; cursor:pointer; text-decoration:none; display:inline-block; }
+  button.ghost, a.btn.ghost { background:#fff; color:var(--acc); }
+  button:disabled { opacity:.5; cursor:default; }
+  .msg { font-size:14px; margin-top:8px; min-height:1em; }
+  .msg.ok { color:var(--ok); } .msg.bad { color:var(--bad); }
+  details { margin-top:22px; }
+  summary { cursor:pointer; color:var(--mute); margin-bottom:12px; }
+  .done { margin-top:26px; display:flex; gap:14px; align-items:center; flex-wrap:wrap; }
+  .note { font-size:13px; color:var(--mute); margin-top:20px; }
+  #finished { display:none; }
+</style>
+</head>
+<body>
+<main>
+  <section id="form">
+    <h1>Подключение сервисов</h1>
+    <p class="lead">Ключ вставляется один раз и работает во всех проектах на этом компьютере. Страница проверяет каждый ключ бесплатным запросом. В чат ключи присылать не нужно.</p>
+
+    <div class="card" data-key="HEYGEN_API_KEY">
+      <div class="head"><h2>HeyGen</h2><span class="tag req">обязательно</span><span class="status none">…</span></div>
+      <div class="why">Озвучка сценария клоном вашего голоса и аватар с синхронными губами. Без него ролик не собрать.</div>
+      <ol>
+        <li>Войдите на <a href="https://app.heygen.com" target="_blank" rel="noopener">app.heygen.com</a>.</li>
+        <li>Нажмите «Получить ключ» → «Create API key», скопируйте ключ (второй раз его не покажут).</li>
+      </ol>
+      <p class="cost">Оплата: озвучка и аватар по ключу тратят кредиты API — они покупаются отдельно от подписки HeyGen, на странице <a href="https://app.heygen.com/developers/api" target="_blank" rel="noopener">Developers → API</a>.</p>
+      <div class="row"><a class="btn ghost" href="https://platform.heygen.com/api-keys" target="_blank" rel="noopener">Получить ключ</a><input type="password" placeholder="Вставьте ключ" autocomplete="off"><button>Сохранить</button></div>
+      <div class="msg"></div>
+    </div>
+
+    <div class="card" data-key="SCRAPECREATORS_API_KEY">
+      <div class="head"><h2>ScrapeCreators</h2><span class="tag req">обязательно для поиска конкурентов</span><span class="status none">…</span></div>
+      <div class="why">Поиск конкурентов и их роликов в Instagram, TikTok и YouTube с просмотрами и датами.</div>
+      <ol>
+        <li>Нажмите «Получить ключ» и зарегистрируйтесь — карта не нужна.</li>
+        <li>Скопируйте API-ключ в личном кабинете.</li>
+      </ol>
+      <p class="cost">Оплата: при регистрации — бесплатные кредиты, 1 кредит за запрос; дальше пакеты на сайте.</p>
+      <div class="row"><a class="btn ghost" href="https://app.scrapecreators.com" target="_blank" rel="noopener">Получить ключ</a><input type="password" placeholder="Вставьте ключ" autocomplete="off"><button>Сохранить</button></div>
+      <div class="msg"></div>
+    </div>
+
+    <div class="card" data-key="PIXABAY_API_KEY">
+      <div class="head"><h2>Pixabay</h2><span class="tag">по желанию</span><span class="status none">…</span></div>
+      <div class="why">Бесплатные стоковые видео и фото для перебивок. Без него перебивки делаются графикой и вашими материалами.</div>
+      <ol>
+        <li>Зарегистрируйтесь и войдите на pixabay.com.</li>
+        <li>Нажмите «Получить ключ» — ключ написан в тексте страницы, у параметра <b>key</b>.</li>
+      </ol>
+      <p class="cost">Бесплатно.</p>
+      <div class="row"><a class="btn ghost" href="https://pixabay.com/api/docs/#api_search_images" target="_blank" rel="noopener">Получить ключ</a><input type="password" placeholder="Вставьте ключ" autocomplete="off"><button>Сохранить</button></div>
+      <div class="msg"></div>
+    </div>
+
+    <details>
+      <summary>Ещё, можно позже</summary>
+      <div class="card" data-key="YOUTUBE_API_KEY">
+        <div class="head"><h2>YouTube Data API</h2><span class="tag">по желанию</span><span class="status none">…</span></div>
+        <div class="why">Поиск по YouTube без расхода кредитов ScrapeCreators. Без него YouTube ищется через ScrapeCreators.</div>
+        <ol>
+          <li>Нажмите «Получить ключ» (Google Cloud), создайте проект.</li>
+          <li>Включите <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noopener">YouTube Data API v3</a> → Enable.</li>
+          <li>Create credentials → API key; в ограничениях ключа выберите YouTube Data API v3.</li>
+        </ol>
+        <p class="cost">Бесплатная суточная квота.</p>
+        <div class="row"><a class="btn ghost" href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener">Получить ключ</a><input type="password" placeholder="Вставьте ключ" autocomplete="off"><button>Сохранить</button></div>
+        <div class="msg"></div>
+      </div>
+    </details>
+
+    <div class="done"><button id="finish">Готово</button><span class="cost" id="hint"></span></div>
+    <p class="note">Ключи хранятся на этом компьютере в файле <code id="file"></code>. Не отправляйте этот файл и ключи никому.</p>
+  </section>
+  <section id="finished">
+    <h1>Готово</h1>
+    <p class="lead">Окно можно закрыть и вернуться к агенту. Поменять ключ — попросите агента «открой подключение сервисов».</p>
+  </section>
+</main>
+<script>
+const token = new URLSearchParams(location.search).get('t') || '';
+const api = (path, body) => fetch(path, body === undefined
+  ? {headers: {'X-Token': token}}
+  : {method: 'POST', headers: {'X-Token': token, 'Content-Type': 'application/json'}, body: JSON.stringify(body)})
+  .then(r => r.json());
+
+function setStatus(card, cls, text) {
+  const s = card.querySelector('.status');
+  s.className = 'status ' + cls; s.textContent = text;
+}
+function setMsg(card, ok, text) {
+  const m = card.querySelector('.msg');
+  m.className = 'msg ' + (ok ? 'ok' : 'bad'); m.textContent = text;
+}
+// нет связи с сервисом — ключ не проверен, это не значит, что он плохой
+const label = r => r.ok ? ['ok', 'подключено'] : (r.message || '').includes('нет связи') ? ['none', 'не проверено: нет связи'] : ['bad', 'ключ не работает'];
+function hint(keys) {
+  const miss = keys.filter(k => k.required && !k.set).map(k => k.title);
+  document.getElementById('hint').textContent = miss.length ? 'Не подключено обязательное: ' + miss.join(', ') + ' — можно позже.' : '';
+}
+let keys = [];
+async function refresh() {
+  const st = await api('/api/state');
+  keys = st.keys;
+  document.getElementById('file').textContent = st.file;
+  for (const k of keys) {
+    const card = document.querySelector(`.card[data-key="${k.name}"]`);
+    if (!card) continue;
+    if (!k.set) { setStatus(card, 'none', 'не подключено'); continue; }
+    setStatus(card, 'none', 'проверяю…');
+    api('/api/check', {name: k.name}).then(r => { setStatus(card, ...label(r)); if (!r.ok) setMsg(card, false, r.message); });
+    if (k.where === 'переменная окружения') setMsg(card, true, 'Ключ задан в переменной окружения — он главнее файла.');
+  }
+  hint(keys);
+}
+for (const card of document.querySelectorAll('.card')) {
+  const btn = card.querySelector('button'), input = card.querySelector('input');
+  const save = async () => {
+    if (!input.value.trim()) { setMsg(card, false, 'Вставьте ключ'); return; }
+    btn.disabled = true; setMsg(card, true, 'Проверяю…');
+    try {
+      const r = await api('/api/save', {name: card.dataset.key, value: input.value});
+      setMsg(card, r.ok, r.message);
+      if (r.saved) { input.value = ''; setStatus(card, ...label(r)); }
+      const k = keys.find(x => x.name === card.dataset.key); if (k && r.saved) k.set = true; hint(keys);
+    } catch (e) { setMsg(card, false, 'Страница потеряла связь со скриптом. Запустите connect.py снова.'); }
+    btn.disabled = false;
+  };
+  btn.addEventListener('click', save);
+  input.addEventListener('keydown', e => { if (e.key === 'Enter') save(); });
+}
+document.getElementById('finish').addEventListener('click', async () => {
+  try { await api('/api/done', {}); } catch (e) {}
+  document.getElementById('form').style.display = 'none';
+  document.getElementById('finished').style.display = 'block';
+});
+// закрыли вкладку без «Готово» — скрипт не ждёт 30 минут (токен в адресе: sendBeacon не шлёт заголовки)
+addEventListener('pagehide', () => { if (document.getElementById('finished').style.display !== 'block') navigator.sendBeacon('/api/closed?t=' + encodeURIComponent(token), ''); });
+refresh().catch(() => { document.querySelector('p.lead').textContent = 'Нет связи со скриптом: откройте ссылку, которую напечатал connect.py.'; });
+</script>
+</body>
+</html>

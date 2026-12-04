@@ -54,13 +54,13 @@ python scripts/competitors.py table --in R/accounts.json --in R/accounts_tiktok.
 
 ## Разбор лучших роликов (yt-dlp)
 
-yt-dlp скриптом не ставится. Проверка: `python -m yt_dlp --version`. Установка: `python -m pip install -U "yt-dlp[default,curl-cffi]"` (`curl-cffi` — для сайтов, где нужна подмена браузера). На ПК владельца стоит с 01.12.2026, версия 2026.11.23.
+yt-dlp — в общем окружении скилла, один раз на компьютер (`yt-dlp[default,curl-cffi]`; `curl-cffi` — для сайтов, где нужна подмена браузера). Запуск: `python scripts/shared.py yt-dlp <аргументы>` — при первом вызове сам ставит yt-dlp, обычно его уже поставил установщик скилла. Отдельно через pip не ставь. Проверка: `python scripts/shared.py yt-dlp --version` (03.12.2026 — 2026.11.23).
 
 Ролик — в папку `refs/<площадка>_<id>/` темы (`<id>` — номер ролика из ссылки: TikTok `/video/<id>`, Instagram `/reel/<id>`, YouTube `/shorts/<id>`). Есть такая папка — ролик уже скачан, повторно не качай. Команды — из папки темы; `D` — папка ролика, `C` — вход (`--cookies-from-browser firefox:kp-agent` или `--cookies <файл>`, если пользователь согласился на вход; иначе пусто).
 
 ```
-python -m yt_dlp --js-runtimes node C -S "res:1080,vcodec:h264,ext:mp4:m4a" --merge-output-format mp4 -o "D/video.%(ext)s" --write-info-json URL
-python -m yt_dlp --js-runtimes node C --skip-download --write-subs --write-auto-subs --sub-langs "ru,ru-orig" -o "D/video" URL
+python scripts/shared.py yt-dlp --js-runtimes node C -S "res:1080,vcodec:h264,ext:mp4:m4a" --merge-output-format mp4 -o "D/video.%(ext)s" --write-info-json URL
+python scripts/shared.py yt-dlp --js-runtimes node C --skip-download --write-subs --write-auto-subs --sub-langs "ru,ru-orig" -o "D/video" URL
 ffmpeg -i D/video.mp4 -vf "fps=1/1.5,scale=-2:540" D/frames/%03d.jpg
 ```
 

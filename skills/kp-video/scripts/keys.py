@@ -4,9 +4,11 @@
   python keys.py --project <dir>                     all keys: set / missing, what each is for
   python keys.py --project <dir> --stage research    keys of one stage; exit code 2 if a required one is missing
 
+Missing keys are connected on the page of connect.py (the user pastes them in the browser, not in the chat).
 Stages: research (ScrapeCreators, YouTube Data API), voice and avatar (HeyGen), stock (Pixabay, Pexels).
 Keys are looked up like the other scripts do: environment, then <project>/.env, .env in the current
-folder, .env in the repository root (--env <file> adds another file). Where to get each key, with
+folder, .env in the repository root, then ~/.kp-video/keys.env - one file for all projects, written by
+connect.py (--env <file> adds another file). Where to get each key, with
 links and steps: references/setup.md. Before every stage that needs a key, run this and offer the
 missing ones to the user (references/additions.md, section 0). Python 3.10+, stdlib only.
 """
@@ -18,20 +20,20 @@ import os
 import sys
 from pathlib import Path
 
-# name, stages, required for the stage, what it gives, card in setup.md
+# name, stages, required for the stage, what it gives, card in setup.md, offer it unasked (YouTube, Pexels: no)
 KEYS = [
     ("SCRAPECREATORS_API_KEY", ["research"], True,
-     "поиск конкурентов и их роликов с просмотрами и датами", "ScrapeCreators"),
+     "поиск конкурентов и их роликов с просмотрами и датами", "ScrapeCreators", True),
     ("YOUTUBE_API_KEY", ["research"], False,
-     "YouTube бесплатно, без кредитов ScrapeCreators", "YouTube Data API"),
+     "YouTube бесплатно, без кредитов ScrapeCreators", "YouTube Data API", False),
     ("HEYGEN_API_KEY", ["voice", "avatar"], True,
-     "озвучка клоном голоса и аватар", "HeyGen"),
+     "озвучка клоном голоса и аватар", "HeyGen", True),
     ("PIXABAY_API_KEY", ["stock"], False,
-     "стоковые видео и фото для перебивок", "Pixabay"),
+     "стоковые видео и фото для перебивок", "Pixabay", True),
     ("PEXELS_API_KEY", ["stock"], False,
-     "второй сток видео и фото (выдача новых ключей приостановлена)", "Pexels"),
+     "второй сток видео и фото (выдача новых ключей приостановлена)", "Pexels", False),
 ]
-STAGES = sorted({s for _, st, _, _, _ in KEYS for s in st})
+STAGES = sorted({s for _, st, *_ in KEYS for s in st})
 
 
 def env_files(project: Path | None, extra: str | None) -> list[Path]:
@@ -40,6 +42,9 @@ def env_files(project: Path | None, extra: str | None) -> list[Path]:
     if project:
         files.append(project / ".env")
     files += [Path.cwd() / ".env", here.parents[2] / ".env"]
+    sys.path.insert(0, str(here))
+    from shared import keys_file
+    files.append(keys_file())  # one file for all projects on this computer (connect.py)
     return files
 
 
@@ -76,12 +81,12 @@ def main() -> int:
     project = Path(a.project) if a.project else None
     in_files = read_env(env_files(project, a.env))
     rows = []
-    for name, stages, required, what, card in KEYS:
+    for name, stages, required, what, card, offer in KEYS:
         if a.stage and a.stage not in stages:
             continue
         where = "окружение" if os.environ.get(name, "").strip() else in_files.get(name)
         rows.append({"key": name, "set": bool(where), "where": where, "stages": stages,
-                     "required": required, "what": what, "setup_card": card})
+                     "required": required, "offer": offer, "what": what, "setup_card": card})
     missing_required = [r["key"] for r in rows if r["required"] and not r["set"]]
     if a.json:
         print(json.dumps({"stage": a.stage, "keys": rows, "missing_required": missing_required},
@@ -91,9 +96,13 @@ def main() -> int:
             mark = "есть" if r["set"] else "НЕТ "
             need = "обязателен" if r["required"] else "по желанию"
             print(f"{mark}  {r['key']:<24} {need:<11} {', '.join(r['stages']):<13} {r['what']}"
-                  + (f"  [{r['where']}]" if r["set"] else f"  → setup.md, «{r['setup_card']}»"))
+                  + (f"  [{r['where']}]" if r["set"] else f"  → setup.md, «{r['setup_card']}»"
+                     + ("" if r["offer"] else "; сам не предлагай")))
         if not rows:
             print("ключей для этого этапа нет")
+        elif any(r["offer"] and not r["set"] for r in rows):
+            print("Подключить: python scripts/connect.py — страница, где пользователь вставляет ключи; "
+                  "они сохраняются для всех проектов этого компьютера")
     return 2 if missing_required else 0
 
 

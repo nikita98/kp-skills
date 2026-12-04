@@ -222,7 +222,10 @@ def load_env(path: str | None) -> None:
             v = v.strip().strip('"').strip("'")
             if k and v and k not in os.environ:
                 os.environ[k] = v
-        return
+        break
+    sys.path.insert(0, str(here))
+    from shared import load_keys  # ~/.kp-video/keys.env: keys of all projects on this computer
+    load_keys()
 
 
 def need_key(var: str, service: str, url: str) -> str:

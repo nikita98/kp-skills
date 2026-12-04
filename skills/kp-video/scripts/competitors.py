@@ -30,13 +30,13 @@ Outlier = video with views >= median views of the account's fetched videos x --f
 rough estimate: do not treat it as the account's long-term baseline.
 
 Analysing the best videos (frames + transcript) with yt-dlp (not installed by this script;
-install: python -m pip install -U "yt-dlp[default,curl-cffi]"). Details: references/competitors.md.
+run it as: python shared.py yt-dlp <args> - shared environment, installed once per computer). Details: references/competitors.md.
 Save each result into the topic's snapshot folder: --out research/<YYYY-MM-DD>/<file>.json
 (the folder is created). Videos go to refs/<platform>_<id>/ of the topic, one copy, kept:
-  python -m yt_dlp --js-runtimes node [--cookies-from-browser firefox:kp-agent] \\
+  python shared.py yt-dlp --js-runtimes node [--cookies-from-browser firefox:kp-agent] \\
       -S "res:1080,vcodec:h264,ext:mp4:m4a" --merge-output-format mp4 \\
       -o "refs/tiktok_<id>/video.%(ext)s" --write-info-json URL
-  python -m yt_dlp --js-runtimes node --skip-download --write-subs --write-auto-subs \\
+  python shared.py yt-dlp --js-runtimes node --skip-download --write-subs --write-auto-subs \\
       --sub-langs "ru,ru-orig" -o "refs/tiktok_<id>/video" URL   # one language per request (429 otherwise)
   ffmpeg -i refs/tiktok_<id>/video.mp4 -vf "fps=1/1.5,scale=-2:540" refs/tiktok_<id>/frames/%03d.jpg
 Try every platform first: the user may already have a VPN. "IP address is blocked" (TikTok from
@@ -83,7 +83,10 @@ def load_env(path):
                     v = v.strip().strip('"').strip("'")
                     if k and v and k not in os.environ:
                         os.environ[k] = v
-            return
+            break
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from shared import load_keys  # ~/.kp-video/keys.env: keys of all projects on this computer
+    load_keys()
 
 
 def need(name):

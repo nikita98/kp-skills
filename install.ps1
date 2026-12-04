@@ -1,7 +1,8 @@
 # Установка скиллов kp-skills на Windows: нужные программы + скилл для всех найденных ИИ-агентов.
 #   irm https://raw.githubusercontent.com/nikita98/kp-skills/main/install.ps1 | iex
 # Переменные (для проверки и форков): KP_SKILLS_REPO (owner/repo), KP_SKILLS_REF (ветка), KP_SKILLS_ZIP (URL или
-# путь к zip), KP_SKILLS (имена скиллов через пробел), KP_NO_PROGRAMS=1 — только скилл, без программ.
+# путь к zip), KP_SKILLS (имена скиллов через пробел), KP_NO_PROGRAMS=1 — только скилл, без программ,
+# KP_NO_KEYS=1 — не открывать в конце страницу подключения сервисов.
 # Весь код в функции: если загрузка оборвётся, недокачанный скрипт ничего не выполнит.
 
 function Install-KpSkills {
@@ -99,9 +100,11 @@ function Install-KpSkills {
     $sh = Join-Path $env:USERPROFILE '.agents\skills\kp-video\scripts\shared.py'
     if ($env:KP_NO_PROGRAMS -ne '1' -and (Test-Path -LiteralPath $sh)) {
         if (Py-Ok) {
-            Say 'Ставлю распознавание речи в общее окружение .kp-video\venv…'
+            Say 'Ставлю распознавание речи и yt-dlp в общее окружение .kp-video\venv…'
             & python $sh python --with whisper
             if ($LASTEXITCODE -ne 0) { Warn 'распознавание речи не встало: агент поставит его при первой надобности.' }
+            & python $sh python --with ytdlp
+            if ($LASTEXITCODE -ne 0) { Warn 'yt-dlp не встал: агент поставит его перед скачиванием роликов.' }
             Say 'Ставлю mediapipe для проверки губ (несколько сотен МБ)…'
             & python $sh python --with lipsync
             if ($LASTEXITCODE -ne 0) { Warn 'mediapipe не встал: губы аватара скилл проверит по кадрам глазами.' }
@@ -113,7 +116,20 @@ function Install-KpSkills {
         }
     }
 
-    # 4. Итог
+    # 4. Ключи сервисов: страница в браузере, если обязательные ещё не подключены
+    $cn = Join-Path $env:USERPROFILE '.agents\skills\kp-video\scripts\connect.py'
+    if ($env:KP_NO_KEYS -ne '1' -and (Test-Path -LiteralPath $cn) -and (Py-Ok)) {
+        & python $cn --check *> $null
+        if ($LASTEXITCODE -ne 0) {
+            Say ''
+            Say 'Открываю страницу «Подключение сервисов»: вставьте ключи HeyGen и ScrapeCreators, затем нажмите «Готово».'
+            Say 'Можно закрыть страницу и подключить позже — агент предложит сам.'
+            & python $cn
+            if ($LASTEXITCODE -ne 0) { Warn 'страница подключения не открылась: агент откроет её при первом запуске.' }
+        }
+    }
+
+    # 5. Итог
     Say ''
     Say 'Готово.'
     Say ("  Node.js: " + $(if (Node-Ok) { Run 'node' @('--version') } else { 'нет' }))

@@ -2,18 +2,21 @@
 """Shared tools of kp-video: installed ONCE per computer, used by every project.
 
 Projects and videos stay in their own folders; heavy tools do not:
-  ~/.kp-video/venv/                 one Python environment: mediapipe (lip-sync), faster-whisper (speech to text)
+  ~/.kp-video/venv/                 one Python environment: mediapipe (lip-sync), faster-whisper (speech to text),
+                                    yt-dlp (competitors' videos)
   ~/.kp-video/remotion/<hash>/      one Remotion install (node_modules ~300 MB + Chrome ~130 MB) per set of versions
                                     of assets/remotion-template/package.json; <project>/remotion/node_modules is a
                                     link to it (Windows: junction, no admin rights needed)
   ~/.cache/huggingface/             speech models of faster-whisper (the library's own cache, shared with other apps)
   ~/.cache/kp-video/                face model of lipsync.py
+  ~/.kp-video/keys.env              API keys, one file for all projects (connect.py writes it; .env of a project overrides)
 Another place for ~/.kp-video: environment variable KP_HOME.
 
   python shared.py status                                  what is installed where, sizes
   python shared.py python --with lipsync whisper           create the environment if missing, add packages if missing
   python shared.py remotion --prepare                      install Remotion once (installer, before the first project)
   python shared.py remotion <project>/remotion             link the project's node_modules to the shared install
+  python shared.py yt-dlp <yt-dlp arguments>               run yt-dlp of the shared environment (installs it if missing)
 
 Rules for agents (references/additions.md, section 0): never create a venv or run `npm install` inside a project,
 never override HF_HOME or the model cache. Python 3.10+, stdlib only.
@@ -34,6 +37,7 @@ TEMPLATE = SKILL / "assets" / "remotion-template"
 GROUPS = {  # name -> (pip packages, modules that must import)
     "lipsync": (["mediapipe", "numpy"], ["mediapipe", "numpy"]),
     "whisper": (["faster-whisper>=1.1"], ["faster_whisper"]),
+    "ytdlp": (["yt-dlp[default,curl-cffi]"], ["yt_dlp"]),
 }
 
 
@@ -44,6 +48,35 @@ def die(msg: str, code: int = 1) -> None:
 
 def kp_home() -> Path:
     return Path(os.environ.get("KP_HOME") or Path.home() / ".kp-video")
+
+
+def keys_file() -> Path:
+    """API keys of all projects on this computer: KEY=value lines (written by connect.py)."""
+    return kp_home() / "keys.env"
+
+
+def read_keys(path: Path | None = None) -> dict[str, str]:
+    p = path or keys_file()
+    out: dict[str, str] = {}
+    try:
+        lines = p.read_text(encoding="utf-8-sig").splitlines()
+    except OSError:
+        return out
+    for line in lines:
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        k, v = k.strip().removeprefix("export ").strip(), v.strip().strip('"').strip("'")
+        if k and v:
+            out[k] = v
+    return out
+
+
+def load_keys() -> None:
+    """Fill os.environ from the computer's keys file without overriding what is already set."""
+    for k, v in read_keys().items():
+        os.environ.setdefault(k, v)
 
 
 def venv_python() -> Path:
@@ -184,6 +217,19 @@ def cmd_remotion(a) -> int:
     return 0
 
 
+# ---------------------------------------------------------------------------------------------------------- yt-dlp
+def cmd_ytdlp(args: list[str]) -> int:
+    py = venv_python()
+    pkgs, mods = GROUPS["ytdlp"]
+    if not (py.is_file() and has_modules(py, mods)):
+        print("yt-dlp: ставлю в общее окружение (один раз на компьютер)…", file=sys.stderr)
+        r = subprocess.call([sys.executable, __file__, "python", "--with", "ytdlp"], stdout=sys.stderr)
+        if r != 0:
+            return r
+    sys.stdout.flush()
+    return subprocess.call([str(py), "-m", "yt_dlp", *args])
+
+
 # ---------------------------------------------------------------------------------------------------------- status
 def cmd_status(a) -> int:
     home = kp_home()
@@ -222,6 +268,9 @@ def main() -> int:
     p = sub.add_parser("remotion")
     p.add_argument("project", nargs="?", help="папка <проект>/remotion")
     p.add_argument("--prepare", action="store_true", help="только поставить общий Remotion")
+    sub.add_parser("yt-dlp", add_help=False)
+    if len(sys.argv) > 1 and sys.argv[1] == "yt-dlp":  # everything after it goes to yt-dlp as is
+        return cmd_ytdlp(sys.argv[2:])
     a = ap.parse_args()
     return {"status": cmd_status, "python": cmd_python, "remotion": cmd_remotion}[a.cmd](a)
 
