@@ -1,0 +1,219 @@
+// Data formats of the video folder (see kp-video references/formats.md).
+// Times are seconds from the start of audio/voice.wav.
+
+export type Word = {i: number; text: string; start: number; end: number};
+
+export type WordsFile = {
+  source?: string;
+  duration?: number | null;
+  words: Word[];
+};
+
+// Caption from @remotion/captions (audio/captions.json).
+export type CaptionItem = {
+  text: string;
+  startMs: number;
+  endMs: number;
+  timestampMs: number | null;
+  confidence: number | null;
+};
+
+export type AvatarLayout = 'full' | 'bottom' | 'circle' | 'card' | 'hidden';
+
+export type Segment = {
+  id: string;
+  start: number;
+  end: number;
+  duration: number;
+  clip: string; // relative to the video folder, e.g. "avatar/v1.webm"
+  clip_duration?: number;
+  text?: string;
+};
+
+export type OnScreen = {text: string; at_word?: number; at?: number};
+
+export type Sfx = {asset?: string; file?: string; at: number; gain_db?: number};
+
+export type Scene = {
+  id: string;
+  start: number;
+  end: number;
+  phrase?: string;
+  shot?: string;
+  avatar?: string | null;
+  avatar_layout?: AvatarLayout;
+  layout?: string;
+  assets?: string[];
+  motion?: string;
+  transition_in?: string;
+  on_screen?: OnScreen[];
+  sfx?: Sfx[];
+  captions?: boolean;
+  notes?: string;
+};
+
+export type MusicSpec = {
+  asset?: string;
+  file?: string;
+  under_speech_db?: number;
+  pause_db?: number;
+  fade_ms?: number;
+  loop?: boolean;
+};
+
+export type CoverSpec = {
+  text?: string;
+  avatar?: string;
+  at?: number;
+  image?: string;
+  zoom?: number;
+};
+
+export type Storyboard = {
+  fps?: number;
+  size?: [number, number];
+  scenes: Scene[];
+  music?: MusicSpec | null;
+  cover?: CoverSpec | null;
+};
+
+export type Asset = {
+  id: string;
+  file: string;
+  kind?: string;
+  source?: string;
+  license?: string;
+};
+
+// ---------- brand.json ----------
+
+export type FontRole = 'display' | 'hand' | 'body' | 'mono';
+
+export type Palette = Record<string, string> & {
+  bg: string;
+  primary: string;
+  secondary: string;
+  light: string;
+  accent: string;
+};
+
+// Colors in the kit are palette role names ("accent") or CSS colors ("#FF496C").
+export type KitCaptions = {
+  enabled?: boolean;
+  font?: FontRole;
+  weight?: number;
+  size?: number;
+  uppercase?: boolean;
+  color?: string;
+  highlight?: string;
+  stroke?: string;
+  stroke_px?: number;
+  bottom_px?: number; // distance from the bottom edge of the safe zone
+  // avatar layout "bottom": seam - centered on the top edge of the avatar window (default),
+  // above - right above the window, inside - as in other layouts (bottom_px)
+  bottom_layout?: 'seam' | 'above' | 'inside';
+  combine_ms?: number;
+  hold_ms?: number;
+};
+
+export type KitIntro = {
+  enabled?: boolean;
+  duration?: number;
+  title?: string;
+  subtitle?: string;
+  logo?: boolean;
+  bg?: string;
+  color?: string;
+  sfx?: string | null;
+};
+
+export type KitOutro = KitIntro;
+
+export type KitAuthorTag = {
+  enabled?: boolean;
+  name?: string;
+  role?: string;
+  from?: number;
+  duration?: number;
+  position?: 'top' | 'bottom';
+  bg?: string;
+  color?: string;
+  accent?: string;
+};
+
+export type KitTransition = {
+  enabled?: boolean;
+  duration?: number;
+  colors?: string[];
+  sfx?: string | null;
+  gain_db?: number;
+};
+
+export type KitAvatar = {
+  zoom?: number;
+  focus_x?: number;
+  focus_y?: number;
+  layout?: AvatarLayout;
+  circle_px?: number;
+  border?: string;
+};
+
+export type Kit = {
+  captions?: KitCaptions;
+  intro?: KitIntro;
+  outro?: KitOutro;
+  author_tag?: KitAuthorTag;
+  transition?: KitTransition;
+  avatar?: KitAvatar;
+};
+
+export type Brand = {
+  palette: Palette;
+  accent_approved?: boolean;
+  fonts: Record<FontRole, string>;
+  font_weights?: Partial<Record<FontRole, string[]>>;
+  // own font files, relative to brand.json: {"display": "fonts/MyFont.ttf"}; the name stays in "fonts"
+  font_files?: Partial<Record<FontRole, string>>;
+  logo?: string | null;
+  kit?: Kit;
+};
+
+// ---------- registry and props ----------
+
+export type RegistryEntry = {
+  id: string; // <topic>_<video folder>, e.g. "neuro-content_2026-12-01_skolko-stoit-rolik" (old layout: folder name)
+  topic?: string; // topic folder; studio groups compositions by it
+  kit?: Kit; // per-video overrides of brand.kit
+};
+
+// Written by scripts/sync-video.mjs: voice duration (ffprobe) and loudness of
+// copied audio files in LUFS (ffmpeg loudnorm), keyed by path in the video folder.
+export type Meta = {
+  voice_duration?: number;
+  lufs?: Record<string, number>;
+  clips?: Record<string, {width: number; height: number; duration?: number; alpha?: boolean}>;
+};
+
+export type VideoData = {
+  videoId: string;
+  words: Word[];
+  captions: CaptionItem[];
+  segments: Segment[];
+  storyboard: Storyboard;
+  assets: Asset[];
+  brand: Brand;
+  kit: Required<Kit>;
+  meta: Meta;
+  fps: number;
+  voiceDuration: number;
+  introFrames: number;
+  outroFrames: number;
+};
+
+export type VideoProps = {
+  videoId: string;
+  showSafeZone?: boolean;
+  // Sound-only pass (scripts/remix.mjs): scenes, avatar and captions are not mounted.
+  audioOnly?: boolean;
+  data?: VideoData;
+};

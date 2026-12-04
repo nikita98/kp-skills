@@ -1,0 +1,34 @@
+// EXTENSION POINT: motion design scenes from storyboard/storyboard.json.
+//
+// Each storyboard scene is rendered inside a <Sequence> from scene.start to scene.end,
+// so useCurrentFrame() inside a scene component counts from the scene start.
+// Lookup order: SCENES["<video_id>/<scene id>"] -> SCENES["<scene id>"] -> SCENES["<shot>"] -> Placeholder.
+//
+//   Back  - drawn under the avatar (backgrounds, graphics, B-roll);
+//   Front - drawn over the avatar, under captions (big words, numbers, callouts).
+//
+// To add a scene: create src/scenes/<video_id>/<Name>.tsx, import it here and add
+//   '2026-12-01_skolko-stoit-rolik/s02': {Back: CostChart},
+// Scene props: {scene} (the storyboard entry). Data: useVideo() (words, brand, fonts,
+// colors c('accent'), files file('assets/x.png'), seconds->frames f(1.2)), useWordFrame().
+// Keep important text inside the safe zone (SAFE, SAFE_BOX from ../lib/kit).
+import type React from 'react';
+import type {Scene} from '../types';
+import {Placeholder} from './Placeholder';
+
+export type SceneProps = {scene: Scene};
+
+export type SceneDef = {
+  Back?: React.FC<SceneProps>;
+  Front?: React.FC<SceneProps>;
+};
+
+export const SCENES: Record<string, SceneDef> = {
+  // 'avatar': {},                           // avatar shots: nothing under the clip
+  // '2026-12-01_slug/s01': {Back: Hook},
+};
+
+export const FALLBACK_SCENE: SceneDef = {Back: Placeholder};
+
+export const resolveScene = (videoId: string, scene: Scene): SceneDef =>
+  SCENES[`${videoId}/${scene.id}`] ?? SCENES[scene.id] ?? (scene.shot ? SCENES[scene.shot] : undefined) ?? FALLBACK_SCENE;

@@ -1,0 +1,127 @@
+# Установка скиллов kp-skills на Windows: нужные программы + скилл для всех найденных ИИ-агентов.
+#   irm https://raw.githubusercontent.com/nikita98/kp-skills/main/install.ps1 | iex
+# Переменные (для проверки и форков): KP_SKILLS_REPO (owner/repo), KP_SKILLS_REF (ветка), KP_SKILLS_ZIP (URL или
+# путь к zip), KP_SKILLS (имена скиллов через пробел), KP_NO_PROGRAMS=1 — только скилл, без программ.
+# Весь код в функции: если загрузка оборвётся, недокачанный скрипт ничего не выполнит.
+
+function Install-KpSkills {
+    $ErrorActionPreference = 'Stop'
+    $ProgressPreference = 'SilentlyContinue'
+    try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch {}
+    try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch {}
+
+    $repo = if ($env:KP_SKILLS_REPO) { $env:KP_SKILLS_REPO } else { 'nikita98/kp-skills' }
+    $ref = if ($env:KP_SKILLS_REF) { $env:KP_SKILLS_REF } else { 'main' }
+    $zip = if ($env:KP_SKILLS_ZIP) { $env:KP_SKILLS_ZIP } else { "https://github.com/$repo/archive/refs/heads/$ref.zip" }
+    $skills = if ($env:KP_SKILLS) { $env:KP_SKILLS -split '\s+' | Where-Object { $_ } } else { @('kp-video') }
+    $script:warn = 0
+
+    function Say($t) { Write-Host $t }
+    function Warn($t) { Write-Host "ВНИМАНИЕ: $t" -ForegroundColor Yellow; $script:warn++ }
+    function Have($c) { [bool](Get-Command $c -ErrorAction SilentlyContinue) }
+    function Refresh-Path {
+        $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+    }
+    function Run($exe, [string[]]$a) {
+        # вывод программы целиком строкой; $null, если программы нет или она упала
+        try { $o = & $exe @a 2>$null; if ($LASTEXITCODE -eq 0) { return ($o -join "`n").Trim() } } catch {}
+        return $null
+    }
+    function Node-Ok { $m = Run 'node' @('-p', 'process.versions.node.split(".")[0]'); return ($m -and [int]$m -ge 20) }
+    # python.exe из WindowsApps — заглушка Microsoft Store: на запуск с аргументами она ничего не печатает
+    function Py-Ok { return ((Run 'python' @('-c', 'import sys; print(int(sys.version_info >= (3, 10)))')) -eq '1') }
+    function Winget($id, [string[]]$extra) {
+        $a = @('install', '--id', $id, '-e', '--source', 'winget', '--accept-package-agreements', '--accept-source-agreements', '--silent') + $extra
+        & winget @a
+        if ($LASTEXITCODE -ne 0) { Warn "winget не поставил $id (код $LASTEXITCODE)." }
+        Refresh-Path
+    }
+
+    Say "== Установка kp-skills ($($skills -join ', ')) =="
+
+    # 1. Программы: Node.js 20+, Python 3.10+, ffmpeg
+    if ($env:KP_NO_PROGRAMS -ne '1') {
+        $need = @()
+        if (-not (Node-Ok)) { $need += 'Node.js' }
+        if (-not (Py-Ok)) { $need += 'Python' }
+        if (-not (Have 'ffmpeg')) { $need += 'ffmpeg' }
+        if ($need.Count -eq 0) {
+            Say 'Программы на месте: Node.js, Python, ffmpeg.'
+        } elseif (-not (Have 'winget')) {
+            Warn "не хватает: $($need -join ', '), а winget нет. Обновите «Установщик приложений» в Microsoft Store (https://apps.microsoft.com/detail/9NBLGGH4NNS1) и запустите команду снова."
+        } else {
+            Say "Ставлю: $($need -join ', ') (через winget, несколько минут; Windows может спросить разрешение — нажмите «Да»)…"
+            if ($need -contains 'Node.js') { Winget 'OpenJS.NodeJS.LTS' @() }
+            if ($need -contains 'Python') { Winget 'Python.Python.3.12' @('--override', '/quiet InstallAllUsers=0 PrependPath=1 Include_launcher=1') }
+            if ($need -contains 'ffmpeg') { Winget 'Gyan.FFmpeg' @() }
+        }
+
+        # mediapipe — автоматическая проверка губ аватара
+        if (Py-Ok) {
+            if ((Run 'python' @('-c', 'import mediapipe, numpy; print(1)')) -eq '1') {
+                Say 'mediapipe на месте.'
+            } else {
+                Say 'Ставлю mediapipe для проверки губ (несколько сотен МБ, несколько минут)…'
+                & python -m pip install --quiet --disable-pip-version-check mediapipe numpy
+                if ($LASTEXITCODE -ne 0) { & python -m pip install --quiet --disable-pip-version-check --user mediapipe numpy }
+                if ($LASTEXITCODE -ne 0) { Warn 'mediapipe не встал: губы аватара скилл проверит по кадрам глазами.' }
+            }
+        }
+    }
+
+    # 2. Скилл: скачать архив и разложить по папкам агентов
+    $tmp = Join-Path ([IO.Path]::GetTempPath()) ("kp-skills-" + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $tmp | Out-Null
+    try {
+        Say 'Скачиваю скилл…'
+        $z = Join-Path $tmp 's.zip'
+        if (Test-Path -LiteralPath $zip) { Copy-Item -LiteralPath $zip $z } else { Invoke-WebRequest -Uri $zip -OutFile $z -UseBasicParsing }
+        Expand-Archive -LiteralPath $z -DestinationPath $tmp -Force
+        $srcRoot = Get-ChildItem -LiteralPath $tmp -Directory | ForEach-Object { Join-Path $_.FullName 'skills' } |
+            Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+        if (-not $srcRoot) { throw 'В архиве нет папки skills.' }
+
+        $home_ = $env:USERPROFILE
+        $targets = @((Join-Path $home_ '.agents\skills'))
+        $found = @()
+        if ((Test-Path (Join-Path $home_ '.claude')) -or (Have 'claude')) { $targets += (Join-Path $home_ '.claude\skills'); $found += 'Claude Code' }
+        if ((Test-Path (Join-Path $home_ '.codex')) -or (Have 'codex')) { $found += 'Codex' }
+        if ((Test-Path (Join-Path $home_ '.config\opencode')) -or (Have 'opencode')) { $found += 'OpenCode' }
+        if ((Test-Path (Join-Path $home_ '.kimi')) -or (Have 'kimi')) { $found += 'Kimi Code' }
+        if ((Test-Path (Join-Path $home_ '.gemini')) -or (Have 'gemini')) { $found += 'Gemini CLI' }
+        if ((Test-Path (Join-Path $home_ '.cursor')) -or (Have 'cursor-agent')) { $found += 'Cursor' }
+
+        foreach ($name in $skills) {
+            $src = Join-Path $srcRoot $name
+            if (-not (Test-Path -LiteralPath (Join-Path $src 'SKILL.md'))) { throw "В архиве нет скилла $name." }
+            foreach ($t in $targets) {
+                New-Item -ItemType Directory -Path $t -Force | Out-Null
+                $dst = Join-Path $t $name
+                if (Test-Path -LiteralPath $dst) { Remove-Item -LiteralPath $dst -Recurse -Force }
+                Copy-Item -LiteralPath $src -Destination $dst -Recurse
+                Say "  $name -> $dst"
+            }
+        }
+    } finally {
+        Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    # 3. Итог
+    Say ''
+    Say 'Готово.'
+    Say ("  Node.js: " + $(if (Node-Ok) { Run 'node' @('--version') } else { 'нет' }))
+    Say ("  Python: " + $(if (Py-Ok) { Run 'python' @('--version') } else { 'нет 3.10+' }))
+    Say ("  ffmpeg: " + $(if (Have 'ffmpeg') { 'есть' } else { 'нет' }))
+    if ($found.Count -gt 0) {
+        Say "Агенты: $($found -join ', '). Скилл в %USERPROFILE%\.agents\skills (Codex, OpenCode, Kimi Code, Gemini CLI, Cursor и др.)$(if ($found -contains 'Claude Code') { ' и %USERPROFILE%\.claude\skills (Claude Code)' })."
+        Say 'Закройте и откройте терминал и агента заново, затем напишите, например: «сделай рилс про …».'
+    } else {
+        Say 'ИИ-агент не найден. Скилл положен в %USERPROFILE%\.agents\skills — его увидит любой агент, который вы поставите:'
+        Say '  Claude Code — https://claude.com/product/claude-code (после установки запустите эту команду ещё раз)'
+        Say '  Codex — https://developers.openai.com/codex/cli'
+        Say '  OpenCode — https://opencode.ai'
+    }
+    if ($script:warn -gt 0) { Say "Предупреждений: $($script:warn) — см. выше." }
+}
+
+Install-KpSkills
