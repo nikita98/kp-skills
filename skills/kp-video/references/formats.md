@@ -30,6 +30,8 @@
         research.md      разбор лучших роликов
     refs/<platform>_<id>/   скачанный ролик-образец: video.mp4, субтитры, frames/, rhythm.json, rhythm.md, meta.json;
                          одна копия на ролик для всех снимков, не удалять
+    product.md           только у рекламы товара (additions.md, раздел 1): карточка товара, формат ниже
+    product/             фото и видео товара от пользователя
     ideas.json           банк идей темы с отзывами пользователя
     videos/<YYYY-MM-DD>_<slug>/   ролик
 ```
@@ -95,7 +97,7 @@ topics/<topic>/videos/<date>_<slug>/
   storyboard/            storyboard.md, storyboard.json
   assets/                материалы, assets.json, stock_candidates.json
   out/                   test_vN.mp4, final_vN.mp4
-  qa/                    report.json, report.md, contact_sheet.png, safe_zone.png, lipsync.json (scripts/lipsync.py)
+  qa/                    report.json, report.md, contact_sheet.png, safe_zone.png, lipsync.json (scripts/lipsync.py), shares.json (scripts/shares.py)
 ```
 
 ## progress.json
@@ -195,18 +197,34 @@ topics/<topic>/videos/<date>_<slug>/
 ```
 Параметр, который не передавался (например, `expressiveness_boost` у professional-голоса), — `null`.
 
+## topics/<товар>/product.md
+Карточка товара для рекламы (`additions.md`, раздел 1). Строки «Поле: значение», всё — со слов пользователя; неизвестное — «нет данных», не выдумывать.
+```
+Товар: Серьги «Капля», серебро 925, ручная работа
+Для кого: женщины 25–45, носят каждый день
+Цена: 4 900 ₽
+Где купить: https://… (ссылка из профиля), Ozon — артикул …
+Оффер: −15% по промокоду KAPLYA до 31.12.2026
+Отличия: гипоаллергенно, вес 3 г, замок-английский
+Отзывы: «не снимаю уже месяц» — Анна, 12.11.2026 (скриншот product/review1.png)
+Цифры: продано 340 пар (со слов владельца, 04.12.2026)
+Нельзя обещать: лечебные свойства
+Материалы: product/ — 6 фото, 2 видео на модели
+Маркировка: нужна, текст «Реклама. ИП …, erid …» | не нужна | не ответил
+```
+
 ## storyboard/storyboard.json
 ```json
 {"fps": 30, "size": [1080, 1920], "audio": "audio/voice.wav",
  "music": {"asset": "a12", "under_speech_db": -22, "pause_db": -9, "fade_ms": 400, "loop": true},
  "cover": {"text": "Хук с *акцентом*", "avatar": "v1", "at": 1.2, "image": null, "zoom": 1.2},
- "scenes": [{"id": "s01", "start": 0.0, "end": 3.67, "phrase": "…", "shot": "avatar|motion|broll",
+ "scenes": [{"id": "s01", "start": 0.0, "end": 3.67, "phrase": "…", "shot": "avatar|motion|broll|image|product",
    "avatar": "v1", "layout": "…", "assets": ["a03"], "motion": "mask reveal, stagger 40ms",
    "transition_in": "cut|wipe|zoom", "on_screen": [{"text": "29 $", "at_word": 18}],
    "sfx": [{"asset": "a10", "at": 3.6, "gain_db": -10}], "notes": "",
    "avatar_layout": "full|bottom|circle|card|hidden", "captions": true}]}
 ```
-Уровни в дБ — относительно голоса. `transition_in: "brand"` — фирменный переход из `kit`. `captions: false` скрывает субтитры в сцене. `cover` — обложка (`npm run cover`): текст хука, `*слово*` — акцентом, кадр аватара на секунде `at`.
+Уровни в дБ — относительно голоса. `transition_in: "brand"` — фирменный переход из `kit`. `captions: false` скрывает субтитры в сцене. `shot` — что главное в кадре сцены, по нему считаются доли экранного времени (`scripts/shares.py`, `additions.md`, раздел 8): `image` — статичные картинки (фото, скриншоты, иллюстрации), `product` — кадры товара, `broll` — видео-перебивки. `cover` — обложка (`npm run cover`): текст хука, `*слово*` — акцентом, кадр аватара на секунде `at`.
 
 ## assets/assets.json
 ```json
