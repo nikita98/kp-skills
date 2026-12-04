@@ -15,6 +15,8 @@
   pronunciation.json     словарь произношения брендов: {"HeyGen": "Хэйджен"}
   remotion/              один проект Remotion на все темы и ролики (копия assets/remotion-template):
                          videos.json — реестр роликов, public/<video_id>/ — данные ролика (кладёт npm run sync)
+                         node_modules — ССЫЛКА на общий Remotion ~/.kp-video/remotion/<версии>/ (shared.py remotion)
+                         venv, node_modules-папок и моделей в проекте нет: они общие на компьютер (additions.md, раздел 0)
   topics/<topic>/        тема роликов; <topic> — латиницей, например cooking, python-basics
     topic.md             ниша, аудитория, цель роликов, CTA и продукт, площадки, поисковые запросы,
                          «Ритм монтажа»; дата создания
@@ -170,7 +172,9 @@ topics/<topic>/videos/<date>_<slug>/
  "speed": 1.0, "expressiveness_boost": 1.0,
  "words": [{"i": 0, "text": "Этот", "start": 0.12, "end": 0.38}]}
 ```
-`text` — слово исходного текста с пунктуацией. `captions.json` — те же слова в формате `Caption` из `@remotion/captions`.
+`text` — слово исходного текста с пунктуацией. `captions.json` — те же слова в формате `Caption` из `@remotion/captions`. Озвучка без HeyGen (`transcribe.py voice`): `"tts": "recognized:faster-whisper <модель>"`, `voice_id`, `speed`, `expressiveness_boost` — `null`; слова сценария, которых распознавание не услышало, — с `"interpolated": true`. Рядом `audio/words_check.json`: `matched_share` (доля слов сценария, найденных в речи), `not_heard`, `heard_differently` («слово сценария → как услышано (время)»), `not_in_script`, `interpolated`.
+
+Расшифровка ролика (`transcribe.py files`): рядом с роликом `<имя>.transcript.json` (`source`, `language`, `duration`, `model`, `segments[]` с `start`, `end`, `text`, `words[]` — `text`, `start`, `end`, `p`), `<имя>.srt`, `<имя>.txt`.
 
 ## avatar/segments.json
 ```json

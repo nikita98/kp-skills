@@ -18,7 +18,8 @@ Anything but ok - look at the frames yourself (references/qa.md). Exit code 4 if
 Checked on a real talking-head recording: own sound - ok, shifts of +120 and -240 ms found to within one frame,
 the sound of another person or other words of the same person - weak. On avatar clips not checked yet.
 
-Report: --out <file.json> (video: default <folder>/qa/lipsync.json). Needs: pip install mediapipe numpy, ffmpeg.
+Report: --out <file.json> (video: default <folder>/qa/lipsync.json). Needs ffmpeg and mediapipe in the shared environment
+~/.kp-video/venv (once per computer: python scripts/shared.py python --with lipsync); the script re-runs itself there.
 The face model (3.7 MB) is downloaded once to ~/.cache/kp-video/ (or KP_CACHE, or --model <file>). Python 3.10+.
 """
 from __future__ import annotations
@@ -45,11 +46,10 @@ def die(msg: str) -> None:
 
 
 def deps():
-    try:
-        import numpy  # noqa: F401
-        import mediapipe  # noqa: F401
-    except ImportError as e:
-        die(f"нет пакета {e.name}: python -m pip install mediapipe numpy")
+    """mediapipe lives in the shared environment ~/.kp-video/venv (scripts/shared.py); re-run there if not here."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from shared import use_shared_python
+    use_shared_python(["mediapipe", "numpy"], "lipsync")
 
 
 def model_path(arg: str | None) -> str:

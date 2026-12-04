@@ -54,6 +54,15 @@ const readJson = (file, optional = false) => {
   }
 };
 
+// Remotion is installed once per computer (skill: scripts/shared.py); a project's own node_modules is ~300 MB extra.
+try {
+  const nm = path.join(ROOT, 'node_modules');
+  if (fs.existsSync(nm) && !fs.lstatSync(nm).isSymbolicLink()) {
+    console.log('NOTE: this project has its own node_modules (~300 MB). Link the shared install instead: ' +
+      'python <skill>/scripts/shared.py remotion ' + JSON.stringify(ROOT));
+  }
+} catch {}
+
 let copied = 0;
 let skipped = 0;
 const copy = (src, dst) => {

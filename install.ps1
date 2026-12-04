@@ -56,17 +56,6 @@ function Install-KpSkills {
             if ($need -contains 'ffmpeg') { Winget 'Gyan.FFmpeg' @() }
         }
 
-        # mediapipe — автоматическая проверка губ аватара
-        if (Py-Ok) {
-            if ((Run 'python' @('-c', 'import mediapipe, numpy; print(1)')) -eq '1') {
-                Say 'mediapipe на месте.'
-            } else {
-                Say 'Ставлю mediapipe для проверки губ (несколько сотен МБ, несколько минут)…'
-                & python -m pip install --quiet --disable-pip-version-check mediapipe numpy
-                if ($LASTEXITCODE -ne 0) { & python -m pip install --quiet --disable-pip-version-check --user mediapipe numpy }
-                if ($LASTEXITCODE -ne 0) { Warn 'mediapipe не встал: губы аватара скилл проверит по кадрам глазами.' }
-            }
-        }
     }
 
     # 2. Скилл: скачать архив и разложить по папкам агентов
@@ -106,7 +95,25 @@ function Install-KpSkills {
         Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
     }
 
-    # 3. Итог
+    # 3. Общие технологии — один раз на компьютер, для всех проектов (%USERPROFILE%\.kp-video: окружение Python и Remotion)
+    $sh = Join-Path $env:USERPROFILE '.agents\skills\kp-video\scripts\shared.py'
+    if ($env:KP_NO_PROGRAMS -ne '1' -and (Test-Path -LiteralPath $sh)) {
+        if (Py-Ok) {
+            Say 'Ставлю распознавание речи в общее окружение .kp-video\venv…'
+            & python $sh python --with whisper
+            if ($LASTEXITCODE -ne 0) { Warn 'распознавание речи не встало: агент поставит его при первой надобности.' }
+            Say 'Ставлю mediapipe для проверки губ (несколько сотен МБ)…'
+            & python $sh python --with lipsync
+            if ($LASTEXITCODE -ne 0) { Warn 'mediapipe не встал: губы аватара скилл проверит по кадрам глазами.' }
+        }
+        if (Node-Ok) {
+            Say 'Ставлю Remotion для монтажа один раз на компьютер (~300 МБ, 1–2 мин)…'
+            & python $sh remotion --prepare
+            if ($LASTEXITCODE -ne 0) { Warn 'Remotion не встал: агент поставит его перед первым монтажом.' }
+        }
+    }
+
+    # 4. Итог
     Say ''
     Say 'Готово.'
     Say ("  Node.js: " + $(if (Node-Ok) { Run 'node' @('--version') } else { 'нет' }))

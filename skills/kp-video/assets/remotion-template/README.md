@@ -4,15 +4,15 @@
 
 Лицензия Remotion: бесплатно для частных лиц и компаний до 3 человек, больше — платная Company License (https://www.remotion.dev/license).
 
-## Установка (один раз на проект)
+## Установка (один раз на проект; пакеты — один раз на компьютер)
 ```
 xcopy /E /I <скилл>\assets\remotion-template <проект>\remotion      (Windows)
 cp -R <скилл>/assets/remotion-template <проект>/remotion             (macOS)
-cd <проект>/remotion
-npm install
+python <скилл>/scripts/shared.py remotion <проект>/remotion
 ```
+`node_modules` проекта — ссылка на общую установку `~/.kp-video/remotion/<версии>/node_modules`. `npm install` в проекте не запускать.
 - Node 20+, ffmpeg и ffprobe в PATH (для `sync` и `loudnorm`).
-- `node_modules` — около 300 МБ; первый рендер скачивает Chrome Headless Shell (~131 МБ) в `node_modules/.remotion/`.
+- Общая `node_modules` — около 300 МБ; первый рендер скачивает Chrome Headless Shell (~131 МБ) в `node_modules/.remotion/`.
 - npm 12 блокирует install-скрипт esbuild и пишет предупреждение; рендер работает и без него. Если сборка падает на esbuild — `npm install-scripts approve esbuild`.
 - Для шрифтов (Google Fonts) в studio и при рендере нужен интернет.
 

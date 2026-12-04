@@ -50,19 +50,6 @@ main() {
       warn "не хватает: ${need[*]}. Поставьте их пакетным менеджером системы (Node.js 20+, Python 3.10+, ffmpeg)."
     fi
 
-    # mediapipe — автоматическая проверка губ аватара
-    if py_ok; then
-      if python3 -c 'import mediapipe, numpy' 2>/dev/null; then
-        say "mediapipe на месте."
-      elif [ "$os" = "Darwin" ] && [ "$arch" != "arm64" ]; then
-        warn "на Mac с процессором Intel mediapipe не ставится: губы аватара скилл проверит по кадрам глазами."
-      else
-        say "Ставлю mediapipe для проверки губ (около 600 МБ, несколько минут)…"
-        python3 -m pip install --user --quiet mediapipe numpy 2>/dev/null \
-          || python3 -m pip install --user --quiet --break-system-packages mediapipe numpy \
-          || warn "mediapipe не встал: губы аватара скилл проверит по кадрам глазами."
-      fi
-    fi
   fi
 
   # 2. Скилл: скачать архив и разложить по папкам агентов
@@ -95,7 +82,26 @@ main() {
     done
   done
 
-  # 3. Итог
+  # 3. Общие технологии — один раз на компьютер, для всех проектов (~/.kp-video: окружение Python и Remotion)
+  local sh="$HOME/.agents/skills/kp-video/scripts/shared.py"
+  if [ "${KP_NO_PROGRAMS:-}" != "1" ] && [ -f "$sh" ]; then
+    if py_ok; then
+      say "Ставлю распознавание речи в общее окружение ~/.kp-video/venv…"
+      python3 "$sh" python --with whisper || warn "распознавание речи не встало: агент поставит его при первой надобности."
+      if [ "$os" = "Darwin" ] && [ "$arch" != "arm64" ]; then
+        warn "на Mac с процессором Intel mediapipe не ставится: губы аватара скилл проверит по кадрам глазами."
+      else
+        say "Ставлю mediapipe для проверки губ (несколько сотен МБ)…"
+        python3 "$sh" python --with lipsync || warn "mediapipe не встал: губы аватара скилл проверит по кадрам глазами."
+      fi
+    fi
+    if node_ok; then
+      say "Ставлю Remotion для монтажа один раз на компьютер (~300 МБ, 1–2 мин)…"
+      python3 "$sh" remotion --prepare || warn "Remotion не встал: агент поставит его перед первым монтажом."
+    fi
+  fi
+
+  # 4. Итог
   say ""
   say "Готово."
   node_ok && say "  Node.js $(node --version)" || say "  Node.js — нет"

@@ -56,7 +56,7 @@ python scripts/lipsync.py video --folder <папка ролика>        все
 python scripts/lipsync.py clip --video avatar/v2.mp4 --audio audio/voice.wav --audio-start 4.4
 python scripts/lipsync.py clip --video out/final_v1.mp4 --from 3.2 --to 7.5   участок рендера, его собственный звук
 ```
-Нужно: `python -m pip install mediapipe numpy`, ffmpeg. Модель лица MediaPipe Face Landmarker (3,7 МБ) скачивается при первом запуске в `~/.cache/kp-video/` (другая папка — переменная `KP_CACHE`, свой файл — `--model`).
+Нужно: ffmpeg и mediapipe в общем окружении `~/.kp-video/venv` (один раз на компьютер: `python scripts/shared.py python --with lipsync`; скрипт сам запускается в нём). Модель лица MediaPipe Face Landmarker (3,7 МБ) скачивается при первом запуске в `~/.cache/kp-video/` (другая папка — переменная `KP_CACHE`, свой файл — `--model`).
 
 Как работает: в каждом кадре берётся самое крупное лицо и раскрытие челюсти (`jawOpen` из MediaPipe); из звука — громкость речевой полосы 200–4000 Гц на кадр. Кривые сравниваются окнами по 4 с (шаг 2 с) со сдвигом до ±0,5 с. Окно засчитывается, если лучшая корреляция ≥ 0,3; сдвиг звука — медиана засчитанных окон; окна должны совпадать по сдвигу (±2 кадра).
 

@@ -3,12 +3,14 @@
 Проверено на Remotion 4.0.548, ffmpeg 9.1, Node 24, npm 12 (Windows 10), 01.12.2026: шаблон `assets/remotion-template/`, настоящий рендер на тестовых данных (живая речь 43 с, клипы MP4 и WebM с альфой, синтетический ролик с паузой 2,5 с).
 
 ## Проект Remotion — один на проект пользователя
-Шаблон — `assets/remotion-template/` (подробно — его `README.md`). Копируется один раз в `<проект>/remotion/`:
+Шаблон — `assets/remotion-template/` (подробно — его `README.md`). Копируется один раз в `<проект>/remotion/`, пакеты — общие на компьютер:
 ```
 xcopy /E /I <скилл>\assets\remotion-template <проект>\remotion     # Windows
 cp -R <скилл>/assets/remotion-template <проект>/remotion            # macOS
-cd <проект>/remotion && npm install
+python <скилл>/scripts/shared.py remotion <проект>/remotion
 ```
+- `shared.py remotion` ставит пакеты один раз на компьютер в `~/.kp-video/remotion/<версии>/` (папка по хешу версий из `package.json` шаблона) и делает `<проект>/remotion/node_modules` ссылкой туда (Windows — junction, без прав администратора). Второй проект — ссылка за секунду, без скачивания. Обновили версии в шаблоне — новая общая папка ставится один раз, старая остаётся (`shared.py status` покажет; удалить — с разрешения пользователя). `npm install` в проекте не запускать: npm заменит ссылку своей папкой на 300 МБ (`sync` об этом предупреждает; `shared.py remotion` перенесёт такую папку в `node_modules.old-*` и вернёт ссылку). Проверено 04.12.2026 в Linux: два проекта на одной установке, `sync`, `typecheck`, рендер; на Windows (junction) — проверить.
+- Сборка Remotion кеширует бандл в `node_modules/.cache/webpack` — в общей папке, на каждый проект своя запись (~280 МБ после рендера, замер в Linux). Удалять можно в любой момент, следующая сборка будет дольше.
 - Версии зафиксированы точно: `remotion`, `@remotion/cli`, `@remotion/captions`, `@remotion/google-fonts`, `@remotion/media` — 4.0.548 (последняя на 01.12.2026), React 19.3.1, TypeScript 7.0.2. Все `remotion` и `@remotion/*` — одной версии, без `^`; проверка — `npx remotion versions` («All packages have the correct version»). Обновление — всех пакетов сразу на одну версию, затем тест 10 с.
 - `node_modules` ~300 МБ, установка ~1,5–2 мин; первый рендер или studio скачивает Chrome Headless Shell (131 МБ) в `node_modules/.remotion/`.
 - npm 12 по умолчанию не запускает install-скрипты пакетов и пишет предупреждение про esbuild; Remotion работает и без них. Если сборка падает на esbuild — `npm install-scripts approve esbuild`.
@@ -25,7 +27,7 @@ cd <проект>/remotion && npm install
 - Не грузить шрифт по имени через `getAvailableFonts()` в коде композиции: сборка тянет все 1848 модулей шрифтов, сборка выросла с 23 до 200 с, обложка — с 13 до 141 с (замер на ПК ниже).
 - Oswald (субтитры, заголовки, «Ё», «Щ»), Caveat (подписи, «№»), Montserrat (плашка автора), JetBrains Mono (микронадписи) — кириллица проверена на кадрах рендера. Знак «₽» отрисовался, но каким шрифтом (Oswald или запасной) — не проверено.
 - Шрифты качаются с fonts.gstatic.com: для studio и рендера нужен интернет.
-- Свои шрифты (файлы) — `brand.json` → `font_files` (`{"display": "fonts/MyFont-Bold.ttf"}`, путь от `brand.json`; имя семейства — в `fonts`). `sync` копирует файл в `public/_brand/` и не ищет это имя в Google Fonts; шаблон грузит его через `FontFace` (`src/lib/fonts.ts`, `loadFontFile`). Кириллицу файла `sync` не проверяет: её проверяет страница настроек (ширина текста с двумя разными запасными шрифтами) и кадры рендера. Проверено 04.12.2026 на DejaVu Sans Bold. Лицензия — на пользователе, в `fonts_checked.license` — «проверить».
+- Свои шрифты (файлы) — `brand.json` → `font_files` (`{"display": "fonts/MyFont-Bold.ttf"}`, путь от `brand.json`; имя семейства — в `fonts`). `sync` копирует файл в `public/_brand/` и не ищет это имя в Google Fonts; шаблон грузит его через `FontFace` (`src/lib/fonts.ts`, `loadFontFile`). Кириллицу файла `sync` не проверяет: её проверяет страница настроек (ширина текста с двумя разными запасными шрифтами) и кадры рендера. Проверено 04.12.2026 на DejaVu Sans Bold.
 - Субтитры не переносят слово по буквам: размер уменьшается, пока самое длинное слово страницы не встанет в ширину safe zone в шрифте бренда (`layers/Captions.tsx`, `measureText`).
 
 ## Слои композиции
@@ -101,7 +103,7 @@ npm run render:draft -- <id> ../topics/<topic>/videos/<папка ролика>/
 
 | Что | Время |
 |---|---|
-| установка `npm install` | 1,5–2 мин (+131 МБ Chrome Headless Shell при первом рендере) |
+| установка пакетов (`npm install`, теперь один раз на компьютер — `shared.py remotion`) | 1,5–2 мин (+131 МБ Chrome Headless Shell при первом рендере) |
 | сборка проекта (`npx remotion bundle`) | 23 с |
 | обложка (`npm run cover`) | 13 с |
 | тест 10 с (300 кадров), concurrency 2 | 33–39 с |

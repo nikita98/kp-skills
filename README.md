@@ -18,7 +18,7 @@ curl -fsSL https://raw.githubusercontent.com/nikita98/kp-skills/main/install.sh 
 
 Команда:
 1. ставит то, чего нет: Node.js 20+, Python 3.10+, ffmpeg (Windows — через winget, Windows может спросить разрешение; macOS — через Homebrew, он попросит пароль от Mac);
-2. ставит mediapipe для автоматической проверки губ аватара (на Mac с процессором Intel не ставится — губы проверяются по кадрам);
+2. один раз на компьютер, для всех проектов, ставит в `~/.kp-video/`: окружение Python с распознаванием речи и mediapipe (проверка губ; на Mac с Intel не ставится) и Remotion для монтажа; модели скачиваются при первом использовании в общий кеш;
 3. скачивает скилл и кладёт его всем найденным агентам: `~/.claude/skills/` (Claude Code) и `~/.agents/skills/` (Codex, OpenCode, Kimi Code, Gemini CLI, Cursor и др.).
 
 Обновить скилл — та же команда. Агента нет — команда скажет, какой поставить; скилл уже будет лежать в `~/.agents/skills/`.
