@@ -4,14 +4,17 @@
 
   avatar on screen      the share from «Аватар на экране» in topic.md / brief.md (default 30%), ±5 points;
                         «нет» - no avatar shots at all
-  montage               the rest: motion + broll + image + product
+  own recording         (the video folder has self/take.json, selfrec.py) the person - 50%, ±5 points
+  montage               the rest: motion + broll + image + product + overlay (graphics over the person in the
+                        background count as montage)
   image (static pictures: photos, screenshots, illustrations)   at most 10% of the video, taken from montage
   product (shots of the user's product)   at least 30% when the topic is a product ad (topics/<topic>/product.md)
 
   python shares.py --folder <video folder>             table + verdict; exit 4 if a target is missed
   python shares.py --folder <video folder> --json      the same as JSON (also written to qa/shares.json)
 
-Shot types of a scene (`shot`): avatar | motion | broll | image | product. Python 3.10+, stdlib only.
+Shot types of a scene (`shot`): avatar (the avatar or the person in the frame) | overlay (the person in the
+background, graphics on top) | motion | broll | image | product. Python 3.10+, stdlib only.
 """
 from __future__ import annotations
 
@@ -21,9 +24,10 @@ import re
 import sys
 from pathlib import Path
 
-TYPES = ["avatar", "motion", "broll", "image", "product"]
-NAMES = {"avatar": "аватар", "motion": "моушн-дизайн", "broll": "видео-перебивки", "image": "картинки",
-         "product": "товар"}
+TYPES = ["avatar", "overlay", "motion", "broll", "image", "product"]
+NAMES = {"avatar": "аватар", "overlay": "графика поверх", "motion": "моушн-дизайн", "broll": "видео-перебивки",
+         "image": "картинки", "product": "товар"}
+SELF_SHARE = 50.0
 IMAGE_MAX = 10.0
 PRODUCT_MIN = 30.0
 AVATAR_TOL = 5.0
@@ -55,7 +59,9 @@ def targets(folder: Path) -> dict:
         m = re.search(r"\d+", raw or "")
         avatar = float(m.group()) if m else 30.0
     product = bool(topic and (topic / "product.md").is_file())
-    return {"avatar": avatar, "avatar_source": raw or "по умолчанию 30%", "product_mode": product}
+    if (folder / "self" / "take.json").is_file():
+        return {"avatar": SELF_SHARE, "avatar_source": "своя запись — 50 на 50", "product_mode": product, "self": True}
+    return {"avatar": avatar, "avatar_source": raw or "по умолчанию 30%", "product_mode": product, "self": False}
 
 
 def main() -> int:
@@ -89,11 +95,12 @@ def main() -> int:
     pct = {t: round(100 * v / total, 1) for t, v in secs.items()}
     montage = round(100 - pct["avatar"], 1)
     tg = targets(a.folder)
+    who = "человек" if tg["self"] else "аватар"
     problems = []
     if tg["avatar"] == 0 and pct["avatar"] > 0:
         problems.append(f"аватар {pct['avatar']}%, а в настройках «без аватара»")
     elif tg["avatar"] > 0 and abs(pct["avatar"] - tg["avatar"]) > AVATAR_TOL:
-        problems.append(f"аватар {pct['avatar']}% — цель {tg['avatar']:g}% ±{AVATAR_TOL:g}")
+        problems.append(f"{who} в кадре {pct['avatar']}% — цель {tg['avatar']:g}% ±{AVATAR_TOL:g}")
     if pct["image"] > IMAGE_MAX:
         problems.append(f"картинки {pct['image']}% — не больше {IMAGE_MAX:g}%")
     if tg["product_mode"] and pct["product"] < PRODUCT_MIN:
@@ -103,7 +110,8 @@ def main() -> int:
     out = {"total_s": round(total, 2), "seconds": {t: round(v, 2) for t, v in secs.items()}, "percent": pct,
            "montage_percent": montage, "targets": {"avatar": tg["avatar"], "avatar_tolerance": AVATAR_TOL,
            "image_max": IMAGE_MAX, "product_min": PRODUCT_MIN if tg["product_mode"] else None},
-           "avatar_source": tg["avatar_source"], "product_mode": tg["product_mode"], "problems": problems}
+           "avatar_source": tg["avatar_source"], "product_mode": tg["product_mode"], "self_recording": tg["self"],
+           "problems": problems}
     qa = a.folder / "qa"
     qa.mkdir(exist_ok=True)
     (qa / "shares.json").write_text(json.dumps(out, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
@@ -113,9 +121,10 @@ def main() -> int:
         print(f"Ролик {total:.1f} с" + (" — реклама товара" if tg["product_mode"] else ""))
         for t in TYPES:
             if secs[t]:
-                print(f"  {NAMES[t]:<16} {secs[t]:6.1f} с  {pct[t]:5.1f}%")
+                name = "человек в кадре" if t == "avatar" and tg["self"] else NAMES[t]
+                print(f"  {name:<16} {secs[t]:6.1f} с  {pct[t]:5.1f}%")
         print(f"  монтаж всего     {total - secs['avatar']:6.1f} с  {montage:5.1f}%")
-        print(f"Цель: аватар {tg['avatar']:g}% ({tg['avatar_source']}), картинки ≤ {IMAGE_MAX:g}%"
+        print(f"Цель: {who} {tg['avatar']:g}% ({tg['avatar_source']}), картинки ≤ {IMAGE_MAX:g}%"
               + (f", товар ≥ {PRODUCT_MIN:g}%" if tg["product_mode"] else ""))
         print("ok" if not problems else "НЕ СХОДИТСЯ:\n  " + "\n  ".join(problems))
     return 4 if problems else 0

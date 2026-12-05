@@ -94,6 +94,7 @@ topics/<topic>/videos/<date>_<slug>/
   audio/                 voice.wav, tts_request.json, tts_response.json, words.json, captions.json,
                          probe.json, probe_N.wav; old/<время>/ — прежние озвучки (tts переносит, не удаляет)
   avatar/                segments.json, v1.wav, v1.mp4|webm …
+  self/                  своя запись (selfrec.py prepare): take_v1.mp4 (1080×1920, 30 к/с), take.json — исходные файлы, длительность
   storyboard/            storyboard.md, storyboard.json
   assets/                материалы, assets.json, stock_candidates.json
   out/                   test_vN.mp4, final_vN.mp4
@@ -185,6 +186,8 @@ topics/<topic>/videos/<date>_<slug>/
   "clip": "avatar/v1.webm", "clip_duration": 3.68, "service": "heygen", "job": "<video_id>",
   "look": null, "motion_prompt": null, "engine": null}]
 ```
+Своя запись (`selfrec.py segments`): `{"id": "s01", "start": 0.0, "end": 3.2, "duration": 3.2, "clip": "self/take_v1.mp4", "trim": 0.0, "text": "…", "service": "self"}` — один файл записи на все отрезки, `trim` — откуда в записи начинается отрезок (равен `start`: звук ролика — звук этой записи). `id` отрезка = `id` сцены.
+
 `look`, `motion_prompt`, `engine` перекрывают общие `--look`, `--motion-prompt`, `--engine` команды `heygen.py avatar`; `null` — взять общий.
 
 ## audio/probe.json
@@ -218,13 +221,13 @@ topics/<topic>/videos/<date>_<slug>/
 {"fps": 30, "size": [1080, 1920], "audio": "audio/voice.wav",
  "music": {"asset": "a12", "under_speech_db": -22, "pause_db": -9, "fade_ms": 400, "loop": true},
  "cover": {"text": "Хук с *акцентом*", "avatar": "v1", "at": 1.2, "image": null, "zoom": 1.2},
- "scenes": [{"id": "s01", "start": 0.0, "end": 3.67, "phrase": "…", "shot": "avatar|motion|broll|image|product",
+ "scenes": [{"id": "s01", "start": 0.0, "end": 3.67, "phrase": "…", "shot": "avatar|overlay|motion|broll|image|product",
    "avatar": "v1", "layout": "…", "assets": ["a03"], "motion": "mask reveal, stagger 40ms",
    "transition_in": "cut|wipe|zoom", "on_screen": [{"text": "29 $", "at_word": 18}],
    "sfx": [{"asset": "a10", "at": 3.6, "gain_db": -10}], "notes": "",
-   "avatar_layout": "full|bottom|circle|card|hidden", "captions": true}]}
+   "avatar_layout": "full|bottom|circle|card|background|hidden", "captions": true}]}
 ```
-Уровни в дБ — относительно голоса. `transition_in: "brand"` — фирменный переход из `kit`. `captions: false` скрывает субтитры в сцене. `shot` — что главное в кадре сцены, по нему считаются доли экранного времени (`scripts/shares.py`, `additions.md`, раздел 8): `image` — статичные картинки (фото, скриншоты, иллюстрации), `product` — кадры товара, `broll` — видео-перебивки. `cover` — обложка (`npm run cover`): текст хука, `*слово*` — акцентом, кадр аватара на секунде `at`.
+Уровни в дБ — относительно голоса. `transition_in: "brand"` — фирменный переход из `kit`. `captions: false` скрывает субтитры в сцене. `shot` — что главное в кадре сцены, по нему считаются доли экранного времени (`scripts/shares.py`, `additions.md`, раздел 8): `image` — статичные картинки (фото, скриншоты, иллюстрации), `product` — кадры товара, `broll` — видео-перебивки, `overlay` — графика поверх человека на фоне (`avatar_layout: "background"`: во весь кадр, затемнён по `kit.avatar.background_dim`, графика сцены — в `Front`). `cover` — обложка (`npm run cover`): текст хука, `*слово*` — акцентом, кадр аватара на секунде `at`.
 
 ## assets/assets.json
 ```json

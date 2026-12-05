@@ -40,7 +40,7 @@ Id композиции — `video_id` с `_` → `-` (Remotion разрешае
 | `brand.json` | палитра, шрифты (`@remotion/google-fonts`, кириллица), логотип, `kit` |
 
 Поля сверх `formats.md`, которые читает шаблон:
-- `storyboard.json`: `"music": {"asset": "a12", "under_speech_db": -22, "pause_db": -9, "fade_ms": 400, "loop": true}`; `"cover": {"text": "Хук с *акцентом*", "avatar": "v1", "at": 1.2, "image": null, "zoom": 1.2}` (`at` — секунда от начала клипа, `zoom` — увеличение от нижнего края, поднимает лицо в safe zone под хук); в сцене — `"avatar_layout": "full|bottom|circle|card|hidden"`, `"captions": false`, `"transition_in": "brand"`.
+- `storyboard.json`: `"music": {"asset": "a12", "under_speech_db": -22, "pause_db": -9, "fade_ms": 400, "loop": true}`; `"cover": {"text": "Хук с *акцентом*", "avatar": "v1", "at": 1.2, "image": null, "zoom": 1.2}` (`at` — секунда от начала клипа, `zoom` — увеличение от нижнего края, поднимает лицо в safe zone под хук); в сцене — `"avatar_layout": "full|bottom|circle|card|background|hidden"` (`background` — человек во весь кадр за графикой сцены `Front`, затемнён; для `shot: "overlay"`), `"captions": false`, `"transition_in": "brand"`.
 - `brand.json`: `"kit"` (ниже), `"font_weights": {"display": ["700"]}` (необязательно).
 - `videos.json`: `[{"id": "<video_id>", "kit": {...}}]` — `kit` переопределяет бренд-кит для одного ролика.
 
@@ -57,14 +57,14 @@ Id композиции — `video_id` с `_` → `-` (Remotion разрешае
   "author_tag": {"enabled": false, "name": "Имя Фамилия", "role": "кто это", "from": 0.5, "duration": 3.5,
                  "position": "top", "bg": "primary", "color": "light", "accent": "accent"},
   "transition": {"enabled": true, "duration": 0.5, "colors": ["accent", "primary", "bg"], "sfx": null, "gain_db": -10},
-  "avatar":     {"layout": "full", "zoom": 1.0, "focus_x": 0.5, "focus_y": 0.35, "circle_px": 560, "border": "light"}
+  "avatar":     {"layout": "full", "zoom": 1.0, "focus_x": 0.5, "focus_y": 0.35, "circle_px": 560, "border": "light", "background_dim": 0.45, "background_blur": 0}
 }
 ```
 Цвета — имя роли палитры или HEX. Пути (`logo`, `sfx`) — относительно папки `brand.json`. Значения выше — значения по умолчанию (`src/lib/kit.ts`), в `brand.json` пишутся только отличия.
 - Заставка (`intro`) идёт до голоса и сдвигает весь ролик; концовка (`outro`) — после голоса. По умолчанию выключены: хук должен быть в первую секунду.
 - Плашка автора — с `from` по `from + duration` секунд от начала голоса, сверху или снизу safe zone.
 - Фирменный переход — на сценах с `"transition_in": "brand"`, по центру начала сцены.
-- Аватар: `layout` по умолчанию для всех клипов; `zoom` > 1 кадрирует края (например, логотип сервиса), `focus_y` — где лицо по высоте клипа (0 — верх).
+- Аватар: `layout` по умолчанию для всех клипов; `zoom` > 1 кадрирует края (например, логотип сервиса), `focus_y` — где лицо по высоте клипа (0 — верх); `background_dim` (0…1) и `background_blur` (px) — затемнение и размытие человека под графикой в раскладке `background`. Своя запись (`selfrec.py`): у отрезков `segments.json` есть `trim` — с какой секунды записи начинать отрезок.
 
 ## Сцены — точка расширения
 `src/scenes/index.ts`: объект `SCENES`, ключ — `"<video_id>/<id сцены>"`, `"<id сцены>"` или тип кадра (`shot`). Значение — `{Back, Front}`: `Back` рисуется под аватаром, `Front` — над ним и под субтитрами. Сцена живёт в `<Sequence>` от `start` до `end`; `useCurrentFrame()` считает от начала сцены. Данные — `useVideo()` (слова, бренд, шрифты `fonts.display`, цвета `c('accent')`, файлы `file('assets/x.png')`, секунды → кадры `f(1.2)`), `useWordFrame()(i)` — кадр слова. Без своей сцены рисуется `Placeholder` — пример-заглушка: фон из палитры и `on_screen` в момент слова.

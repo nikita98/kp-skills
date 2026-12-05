@@ -6,6 +6,8 @@
 //
 //   Back  - drawn under the avatar (backgrounds, graphics, B-roll);
 //   Front - drawn over the avatar, under captions (big words, numbers, callouts).
+//   shot "overlay" - the person (own recording or avatar) fills the frame in the background, dimmed
+//   (avatar_layout "background"); the scene's graphics go to Front, with no solid background.
 //
 // To add a scene: create src/scenes/<video_id>/<Name>.tsx, import it here and add
 //   '2026-12-01_skolko-stoit-rolik/s02': {Back: CostChart},
@@ -29,6 +31,8 @@ export const SCENES: Record<string, SceneDef> = {
 };
 
 export const FALLBACK_SCENE: SceneDef = {Back: Placeholder};
+export const FALLBACK_OVERLAY: SceneDef = {Front: Placeholder};
 
 export const resolveScene = (videoId: string, scene: Scene): SceneDef =>
-  SCENES[`${videoId}/${scene.id}`] ?? SCENES[scene.id] ?? (scene.shot ? SCENES[scene.shot] : undefined) ?? FALLBACK_SCENE;
+  SCENES[`${videoId}/${scene.id}`] ?? SCENES[scene.id] ?? (scene.shot ? SCENES[scene.shot] : undefined) ??
+  (scene.shot === 'overlay' ? FALLBACK_OVERLAY : FALLBACK_SCENE);

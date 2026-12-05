@@ -1,6 +1,8 @@
 // Avatar clips from avatar/segments.json, each on its own timecode.
 // WebM with alpha -> <OffthreadVideo transparent> over the graphics;
-// MP4 -> <Video> from @remotion/media, framed by layout (full, bottom, circle, card).
+// MP4 -> <Video> from @remotion/media, framed by layout (full, bottom, circle, card, background).
+// background: full frame behind the scene graphics, darkened (kit.avatar.background_dim) and optionally blurred.
+// segment.trim: start inside the clip (own recording - one long take cut into segments).
 // Avatar audio is always muted: the only voice is audio/voice.wav.
 import React from 'react';
 import {AbsoluteFill, OffthreadVideo, Sequence} from 'remotion';
@@ -58,6 +60,9 @@ export const AvatarClip: React.FC<{
   const src = file(segment.clip);
   const style: React.CSSProperties = {position: 'absolute', ...rect};
   const framed = layout === 'circle' || layout === 'card';
+  const bg = layout === 'background';
+  const blur = bg ? kit.background_blur ?? 0 : 0;
+  if (blur > 0) style.filter = `blur(${blur}px)`;
   return (
     <AbsoluteFill>
       <div
@@ -78,6 +83,7 @@ export const AvatarClip: React.FC<{
         ) : (
           <Video src={src} muted trimBefore={trimBefore} objectFit="fill" style={style} />
         )}
+        {bg ? <div style={{position: 'absolute', inset: 0, background: '#000', opacity: kit.background_dim ?? 0.45}} /> : null}
       </div>
     </AbsoluteFill>
   );
@@ -88,6 +94,7 @@ export const AvatarLayer: React.FC = () => {
   return (
     <>
       {data.segments.map((seg) => {
+        const trim = seg.trim != null ? f(seg.trim) : undefined;
         const scene = data.storyboard.scenes.find((s) => s.avatar === seg.id);
         const layout = scene?.avatar_layout ?? data.kit.avatar.layout ?? 'full';
         return (
@@ -98,7 +105,7 @@ export const AvatarLayer: React.FC = () => {
             durationInFrames={Math.max(1, f(seg.duration))}
             premountFor={data.fps}
           >
-            <AvatarClip segment={seg} layout={layout} />
+            <AvatarClip segment={seg} layout={layout} trimBefore={trim} />
           </Sequence>
         );
       })}

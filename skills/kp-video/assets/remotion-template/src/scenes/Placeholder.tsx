@@ -17,7 +17,8 @@ export const Placeholder: React.FC<SceneProps> = ({scene}) => {
   return (
     <AbsoluteFill
       style={{
-        background: `linear-gradient(160deg, ${c('primary')} 0%, ${c('bg')} 70%)`,
+        // overlay scene: drawn over the person in the background (Front), so no background of its own
+        background: scene.shot === 'overlay' ? undefined : `linear-gradient(160deg, ${c('primary')} 0%, ${c('bg')} 70%)`,
       }}
     >
       <div

@@ -18,14 +18,16 @@ export type CaptionItem = {
   confidence: number | null;
 };
 
-export type AvatarLayout = 'full' | 'bottom' | 'circle' | 'card' | 'hidden';
+// background: person full frame behind the scene graphics (scene Front on top), dimmed by kit.avatar.background_dim
+export type AvatarLayout = 'full' | 'bottom' | 'circle' | 'card' | 'background' | 'hidden';
 
 export type Segment = {
   id: string;
   start: number;
   end: number;
   duration: number;
-  clip: string; // relative to the video folder, e.g. "avatar/v1.webm"
+  clip: string; // relative to the video folder, e.g. "avatar/v1.webm" or "self/take_v1.mp4"
+  trim?: number; // seconds into the clip where the segment starts (own recording: = start); absent - from 0
   clip_duration?: number;
   text?: string;
 };
@@ -156,6 +158,8 @@ export type KitAvatar = {
   layout?: AvatarLayout;
   circle_px?: number;
   border?: string;
+  background_dim?: number; // layout "background": 0..1 darkening over the person, default 0.45
+  background_blur?: number; // layout "background": blur in px, default 0
 };
 
 export type Kit = {

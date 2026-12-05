@@ -139,6 +139,8 @@ def main() -> None:
     if a.segments and a.segments.exists():
         frame = 1 / a.fps
         for s in json.loads(a.segments.read_text(encoding="utf-8")):
+            if s.get("service") == "self":  # own recording: one take, segments are parts of it (selfrec.py)
+                continue
             if s.get("clip_duration") is None:
                 add(f"avatar_{s['id']}", None, "клип не скачан", "")
                 continue
