@@ -62,6 +62,7 @@
 | Как получить | 1. Войти на https://app.heygen.com. 2. Открыть страницу ключей https://platform.heygen.com/api-keys (в приложении: значок Developers слева → API keys). 3. Создать ключ и сразу сохранить — повторно его не показывают, только перевыпуск. |
 | Оплата | Кредиты API покупаются отдельно от подписки HeyGen (Creator, Pro и др.), в долларах; бесплатных кредитов API с февраля 2026 нет. Минимальная сумма и цена — на https://app.heygen.com/developers/api (раздел цен), в справке не указаны. Справка: https://help.heygen.com/en/articles/10060327-heygen-api-pricing-credits-explained |
 | Документация | https://developers.heygen.com/docs/api-key |
+| Коннектор в Claude (MCP) | Без ключа, вход через браузер, тратит кредиты подписки. Claude Code: `claude mcp add --transport http --scope user heygen https://mcp.heygen.com/mcp/v1/` (агент выполняет сам), затем `/mcp` → heygen → Authenticate. Приложение или сайт Claude: https://claude.ai/settings/connectors → свой коннектор с тем же адресом — путь не проверен. Источник: README https://github.com/heygen-com/skills (коммит 1bd5e4d, 14.07.2026). Скилл пока работает по ключу API; есть ли в коннекторе ролик аватара по своему аудио — проверить. |
 | Проверено | 01.12.2026: ключ владельца работает (`heygen.py check`, `voices`, `looks` — бесплатные запросы); кредитов API на аккаунте нет. Шаги — по документации и справке (обновлена 09.11.2026). |
 
 ### ScrapeCreators — `SCRAPECREATORS_API_KEY`
