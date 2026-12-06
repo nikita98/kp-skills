@@ -20,12 +20,13 @@ import os
 import sys
 from pathlib import Path
 
-# name, stages, required for the stage, what it gives, card in setup.md, offer it unasked (YouTube, Pexels: no)
+# name, stages, required for the stage, what it gives, card in setup.md, offer it unasked (Pexels: no)
 KEYS = [
     ("SCRAPECREATORS_API_KEY", ["research"], True,
      "поиск конкурентов и их роликов с просмотрами и датами", "ScrapeCreators", True),
     ("YOUTUBE_API_KEY", ["research"], False,
-     "YouTube бесплатно, без кредитов ScrapeCreators", "YouTube Data API", False),
+     "бесплатный поиск по YouTube Shorts (без кредитов ScrapeCreators; Instagram и TikTok — только платно)",
+     "YouTube Data API", True),
     ("HEYGEN_API_KEY", ["voice", "avatar"], True,
      "озвучка клоном голоса и аватар", "HeyGen", True),
     ("PIXABAY_API_KEY", ["stock"], False,
@@ -88,6 +89,9 @@ def main() -> int:
         rows.append({"key": name, "set": bool(where), "where": where, "stages": stages,
                      "required": required, "offer": offer, "what": what, "setup_card": card})
     missing_required = [r["key"] for r in rows if r["required"] and not r["set"]]
+    # Research without ScrapeCreators is possible in the free mode (YouTube only) if the YouTube key is set.
+    if "SCRAPECREATORS_API_KEY" in missing_required and any(r["key"] == "YOUTUBE_API_KEY" and r["set"] for r in rows):
+        missing_required.remove("SCRAPECREATORS_API_KEY")
     if a.json:
         print(json.dumps({"stage": a.stage, "keys": rows, "missing_required": missing_required},
                          ensure_ascii=False, indent=1))
@@ -100,7 +104,10 @@ def main() -> int:
                      + ("" if r["offer"] else "; сам не предлагай")))
         if not rows:
             print("ключей для этого этапа нет")
-        elif any(r["offer"] and not r["set"] for r in rows):
+        if a.stage == "research":
+            print("Выбор пользователя: платный поиск (ScrapeCreators — Instagram, TikTok, YouTube, лучше) или "
+                  "бесплатный (только YouTube: competitors.py --free, нужен YOUTUBE_API_KEY) — additions.md, раздел 2")
+        if rows and any(r["offer"] and not r["set"] for r in rows):
             print("Подключить: python scripts/connect.py — страница, где пользователь вставляет ключи; "
                   "они сохраняются для всех проектов этого компьютера")
     return 2 if missing_required else 0

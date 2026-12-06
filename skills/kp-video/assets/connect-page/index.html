@@ -54,7 +54,7 @@
     </div>
 
     <div class="card" data-key="SCRAPECREATORS_API_KEY">
-      <div class="head"><h2>ScrapeCreators</h2><span class="tag req">обязательно для поиска конкурентов</span><span class="status none">…</span></div>
+      <div class="head"><h2>ScrapeCreators</h2><span class="tag req">поиск конкурентов — платный, лучше</span><span class="status none">…</span></div>
       <div class="why">Поиск конкурентов и их роликов в Instagram, TikTok и YouTube с просмотрами и датами.</div>
       <ol>
         <li>Нажмите «Получить ключ» и зарегистрируйтесь — карта не нужна.</li>
@@ -62,6 +62,19 @@
       </ol>
       <p class="cost">Оплата: при регистрации — бесплатные кредиты, 1 кредит за запрос; дальше пакеты на сайте.</p>
       <div class="row"><a class="btn ghost" href="https://app.scrapecreators.com" target="_blank" rel="noopener">Получить ключ</a><input type="password" placeholder="Вставьте ключ" autocomplete="off"><button>Сохранить</button></div>
+      <div class="msg"></div>
+    </div>
+
+    <div class="card" data-key="YOUTUBE_API_KEY">
+      <div class="head"><h2>YouTube Data API</h2><span class="tag">бесплатный поиск</span><span class="status none">…</span></div>
+      <div class="why">Бесплатный поиск конкурентов — только по YouTube Shorts, без расхода кредитов ScrapeCreators. Платный поиск (ScrapeCreators) лучше: в нём ещё Instagram и TikTok. Можно подключить оба.</div>
+      <ol>
+        <li>Нажмите «Получить ключ» (Google Cloud), создайте проект.</li>
+        <li>Включите <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noopener">YouTube Data API v3</a> → Enable.</li>
+        <li>Create credentials → API key; в ограничениях ключа выберите YouTube Data API v3.</li>
+      </ol>
+      <p class="cost">Бесплатная суточная квота.</p>
+      <div class="row"><a class="btn ghost" href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener">Получить ключ</a><input type="password" placeholder="Вставьте ключ" autocomplete="off"><button>Сохранить</button></div>
       <div class="msg"></div>
     </div>
 
@@ -76,22 +89,6 @@
       <div class="row"><a class="btn ghost" href="https://pixabay.com/api/docs/#api_search_images" target="_blank" rel="noopener">Получить ключ</a><input type="password" placeholder="Вставьте ключ" autocomplete="off"><button>Сохранить</button></div>
       <div class="msg"></div>
     </div>
-
-    <details>
-      <summary>Ещё, можно позже</summary>
-      <div class="card" data-key="YOUTUBE_API_KEY">
-        <div class="head"><h2>YouTube Data API</h2><span class="tag">по желанию</span><span class="status none">…</span></div>
-        <div class="why">Поиск по YouTube без расхода кредитов ScrapeCreators. Без него YouTube ищется через ScrapeCreators.</div>
-        <ol>
-          <li>Нажмите «Получить ключ» (Google Cloud), создайте проект.</li>
-          <li>Включите <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noopener">YouTube Data API v3</a> → Enable.</li>
-          <li>Create credentials → API key; в ограничениях ключа выберите YouTube Data API v3.</li>
-        </ol>
-        <p class="cost">Бесплатная суточная квота.</p>
-        <div class="row"><a class="btn ghost" href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener">Получить ключ</a><input type="password" placeholder="Вставьте ключ" autocomplete="off"><button>Сохранить</button></div>
-        <div class="msg"></div>
-      </div>
-    </details>
 
     <div class="done"><button id="finish">Готово</button><span class="cost" id="hint"></span></div>
     <p class="note">Ключи хранятся на этом компьютере в файле <code id="file"></code>. Не отправляйте этот файл и ключи никому.</p>
@@ -119,7 +116,9 @@ function setMsg(card, ok, text) {
 // нет связи с сервисом — ключ не проверен, это не значит, что он плохой
 const label = r => r.ok ? ['ok', 'подключено'] : (r.message || '').includes('нет связи') ? ['none', 'не проверено: нет связи'] : ['bad', 'ключ не работает'];
 function hint(keys) {
-  const miss = keys.filter(k => k.required && !k.set).map(k => k.title);
+  const yt = keys.some(k => k.name === 'YOUTUBE_API_KEY' && k.set);
+  // поиск конкурентов: хватит и бесплатного YouTube
+  const miss = keys.filter(k => k.required && !k.set && !(k.name === 'SCRAPECREATORS_API_KEY' && yt)).map(k => k.title);
   document.getElementById('hint').textContent = miss.length ? 'Не подключено обязательное: ' + miss.join(', ') + ' — можно позже.' : '';
 }
 let keys = [];

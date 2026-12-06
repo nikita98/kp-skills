@@ -28,7 +28,7 @@ npm run sync -- ../topics/<topic>/videos/<папка ролика>
 
 Id композиции — `video_id` с `_` → `-` (Remotion разрешает в id только латиницу, цифры и `-`): `cooking_2026-12-01_slug` → `cooking-2026-12-01-slug`, обложка — `cooking-2026-12-01-slug-cover`.
 
-Обязательны только `audio/voice.wav` и `audio/words.json`. Без `captions.json` субтитры строятся из `words.json`; без `segments.json` — нет аватара; без `storyboard.json` — нет сцен, музыки и эффектов.
+Обязательны только `audio/voice.wav` и `audio/words.json`; без них — только ролик без голоса: `"voice": "none"` в `storyboard.json` (музыка и плашки, длительность — до конца последней сцены, субтитров нет, музыка на громкости ролика −14 LUFS). Без `captions.json` субтитры строятся из `words.json`; без `segments.json` — нет аватара; без `storyboard.json` — нет сцен, музыки и эффектов.
 
 ## Что берётся из файлов
 | Файл | Что делает |
@@ -40,7 +40,7 @@ Id композиции — `video_id` с `_` → `-` (Remotion разрешае
 | `brand.json` | палитра, шрифты (`@remotion/google-fonts`, кириллица), логотип, `kit` |
 
 Поля сверх `formats.md`, которые читает шаблон:
-- `storyboard.json`: `"music": {"asset": "a12", "under_speech_db": -22, "pause_db": -9, "fade_ms": 400, "loop": true}`; `"cover": {"text": "Хук с *акцентом*", "avatar": "v1", "at": 1.2, "image": null, "zoom": 1.2}` (`at` — секунда от начала клипа, `zoom` — увеличение от нижнего края, поднимает лицо в safe zone под хук); в сцене — `"avatar_layout": "full|bottom|circle|card|background|hidden"` (`background` — человек во весь кадр за графикой сцены `Front`, затемнён; для `shot: "overlay"`), `"captions": false`, `"transition_in": "brand"`.
+- `storyboard.json`: `"music": {"asset": "a12", "under_speech_db": -22, "pause_db": -9, "fade_ms": 400, "loop": true}`; `"cover": {"text": "Хук с *акцентом*", "avatar": "v1", "at": 1.2, "image": null, "zoom": 1.2}` (`at` — секунда от начала клипа, `zoom` — увеличение от нижнего края, поднимает лицо в safe zone под хук); в сцене — `"avatar_layout": "full|bottom|circle|card|background|hidden"` (`background` — человек во весь кадр за графикой сцены `Front`, затемнён; для `shot: "overlay"`), `"captions": false`, `"transition_in": "brand"`; `"media": {"asset": "a07", "fit": "cover|contain", "trim": 0, "zoom": 1.08, "focus_x": 0.5, "focus_y": 0.5, "volume_db": null}` — настоящее фото или видео сцены (ниже); на верхнем уровне `"voice": "none"` — без голоса.
 - `brand.json`: `"kit"` (ниже), `"font_weights": {"display": ["700"]}` (необязательно).
 - `videos.json`: `[{"id": "<video_id>", "kit": {...}}]` — `kit` переопределяет бренд-кит для одного ролика.
 
@@ -67,7 +67,7 @@ Id композиции — `video_id` с `_` → `-` (Remotion разрешае
 - Аватар: `layout` по умолчанию для всех клипов; `zoom` > 1 кадрирует края (например, логотип сервиса), `focus_y` — где лицо по высоте клипа (0 — верх); `background_dim` (0…1) и `background_blur` (px) — затемнение и размытие человека под графикой в раскладке `background`. Своя запись (`selfrec.py`): у отрезков `segments.json` есть `trim` — с какой секунды записи начинать отрезок.
 
 ## Сцены — точка расширения
-`src/scenes/index.ts`: объект `SCENES`, ключ — `"<video_id>/<id сцены>"`, `"<id сцены>"` или тип кадра (`shot`). Значение — `{Back, Front}`: `Back` рисуется под аватаром, `Front` — над ним и под субтитрами. Сцена живёт в `<Sequence>` от `start` до `end`; `useCurrentFrame()` считает от начала сцены. Данные — `useVideo()` (слова, бренд, шрифты `fonts.display`, цвета `c('accent')`, файлы `file('assets/x.png')`, секунды → кадры `f(1.2)`), `useWordFrame()(i)` — кадр слова. Без своей сцены рисуется `Placeholder` — пример-заглушка: фон из палитры и `on_screen` в момент слова.
+`src/scenes/index.ts`: объект `SCENES`, ключ — `"<video_id>/<id сцены>"`, `"<id сцены>"` или тип кадра (`shot`). Значение — `{Back, Front}`: `Back` рисуется под аватаром, `Front` — над ним и под субтитрами. Сцена живёт в `<Sequence>` от `start` до `end`; `useCurrentFrame()` считает от начала сцены. Данные — `useVideo()` (слова, бренд, шрифты `fonts.display`, цвета `c('accent')`, файлы `file('assets/x.png')`, секунды → кадры `f(1.2)`), `useWordFrame()(i)` — кадр слова. Без своей сцены: у сцены есть `media` — `Footage` (`src/scenes/Footage.tsx`: фото или видео из `assets/` во весь кадр, `cover` с центром `focus_x/focus_y` или `contain` поверх размытой копии, плавный наезд `zoom`, звук видео по `volume_db`, иначе выключен; `on_screen` — плашками сверху в safe zone); иначе `Placeholder` — пример-заглушка: фон из палитры и `on_screen` в момент слова.
 
 ## Команды
 ```

@@ -12,9 +12,10 @@ import {brandFile} from '../lib/paths';
 import type {VideoData} from '../types';
 
 // Linear gain for a file so that it sits `db` dB relative to the voice.
+// No voice-over (storyboard "voice": "none"): relative to -14 LUFS, the target loudness of the video.
 export const relGain = (data: VideoData, rel: string, db: number): number => {
   const lufs = data.meta.lufs ?? {};
-  const voice = lufs['audio/voice.wav'];
+  const voice = data.storyboard.voice === 'none' ? -14 : lufs['audio/voice.wav'];
   const own = lufs[rel];
   const offset = voice !== undefined && own !== undefined ? voice - own : 0;
   // Volume > 1 is allowed in renders (samples are clipped at 16 bit); cap at +12 dB.
@@ -32,7 +33,8 @@ export const VoiceTrack: React.FC = () => {
 export const duckingCurve = (data: VideoData, totalFrames: number): number[] => {
   const m = data.storyboard.music ?? {};
   const under = m.under_speech_db ?? -22;
-  const pause = m.pause_db ?? -9;
+  // Music only (no words): the music is the soundtrack, at the video loudness unless pause_db says otherwise.
+  const pause = m.pause_db ?? (data.words.length ? -9 : 0);
   const fadeFrames = Math.max(1, Math.round(((m.fade_ms ?? 400) / 1000) * data.fps));
   const slope = Math.abs(pause - under) / fadeFrames;
   const fps = data.fps;

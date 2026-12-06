@@ -2,7 +2,8 @@
 //
 // Each storyboard scene is rendered inside a <Sequence> from scene.start to scene.end,
 // so useCurrentFrame() inside a scene component counts from the scene start.
-// Lookup order: SCENES["<video_id>/<scene id>"] -> SCENES["<scene id>"] -> SCENES["<shot>"] -> Placeholder.
+// Lookup order: SCENES["<video_id>/<scene id>"] -> SCENES["<scene id>"] -> SCENES["<shot>"] -> Footage (scene has
+// "media": a real photo or video from assets/) -> Placeholder.
 //
 //   Back  - drawn under the avatar (backgrounds, graphics, B-roll);
 //   Front - drawn over the avatar, under captions (big words, numbers, callouts).
@@ -16,6 +17,7 @@
 // Keep important text inside the safe zone (SAFE, SAFE_BOX from ../lib/kit).
 import type React from 'react';
 import type {Scene} from '../types';
+import {Footage} from './Footage';
 import {Placeholder} from './Placeholder';
 
 export type SceneProps = {scene: Scene};
@@ -32,7 +34,8 @@ export const SCENES: Record<string, SceneDef> = {
 
 export const FALLBACK_SCENE: SceneDef = {Back: Placeholder};
 export const FALLBACK_OVERLAY: SceneDef = {Front: Placeholder};
+export const FOOTAGE_SCENE: SceneDef = {Back: Footage};
 
 export const resolveScene = (videoId: string, scene: Scene): SceneDef =>
   SCENES[`${videoId}/${scene.id}`] ?? SCENES[scene.id] ?? (scene.shot ? SCENES[scene.shot] : undefined) ??
-  (scene.shot === 'overlay' ? FALLBACK_OVERLAY : FALLBACK_SCENE);
+  (scene.media && scene.shot !== 'overlay' ? FOOTAGE_SCENE : scene.shot === 'overlay' ? FALLBACK_OVERLAY : FALLBACK_SCENE);

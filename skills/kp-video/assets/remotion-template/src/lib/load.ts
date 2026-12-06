@@ -1,5 +1,6 @@
 // Loads video data from public/<video_id>/ (copied there by `npm run sync`)
-// and computes the composition duration from audio/words.json.
+// and computes the composition duration from audio/words.json
+// (storyboard "voice": "none" - music only: from the end of the last scene).
 import type {CalculateMetadataFunction} from 'remotion';
 import registry from '../../videos.json';
 import type {
@@ -47,19 +48,22 @@ export const loadVideoData = async (videoId: string): Promise<VideoData> => {
   const entry = (registry as RegistryEntry[]).find((e) => e.id === videoId);
   const v = (rel: string) => videoFile(videoId, rel);
 
-  const [wordsFile, captionsFile, segmentsFile, storyboardFile, assetsFile, brandJson, metaFile] =
+  const storyboardFile = await fetchJson<Storyboard>(v('storyboard/storyboard.json'), 'storyboard.json', hint, true);
+  const noVoice = storyboardFile?.voice === 'none';
+  const [wordsFile, captionsFile, segmentsFile, assetsFile, brandJson, metaFile] =
     await Promise.all([
-      fetchJson<WordsFile>(v('audio/words.json'), `${videoId}/audio/words.json`, hint),
+      noVoice
+        ? Promise.resolve<WordsFile>({words: [], duration: 0})
+        : fetchJson<WordsFile>(v('audio/words.json'), `${videoId}/audio/words.json`, hint),
       fetchJson<CaptionItem[]>(v('audio/captions.json'), 'captions.json', hint, true),
       fetchJson<Segment[]>(v('avatar/segments.json'), 'segments.json', hint, true),
-      fetchJson<Storyboard>(v('storyboard/storyboard.json'), 'storyboard.json', hint, true),
       fetchJson<Asset[]>(v('assets/assets.json'), 'assets.json', hint, true),
       fetchJson<Brand>(brandFile('brand.json'), `${BRAND_DIR}/brand.json`, hint),
       fetchJson<Meta>(v('meta.json'), 'meta.json', hint, true),
     ]);
 
   const words = wordsFile!.words ?? [];
-  if (words.length === 0) {
+  if (words.length === 0 && !noVoice) {
     throw new Error(`${videoId}/audio/words.json has no words`);
   }
   const brand = brandJson!;
@@ -68,14 +72,17 @@ export const loadVideoData = async (videoId: string): Promise<VideoData> => {
   const kit = mergeKit(brand.kit, entry?.kit);
   const meta = metaFile ?? {};
 
-  const lastEnd = words[words.length - 1].end;
-  const voiceDuration = Math.max(wordsFile!.duration ?? 0, meta.voice_duration ?? 0, lastEnd + 0.3);
+  const lastScene = Math.max(0, ...(storyboard.scenes ?? []).map((s) => s.end));
+  const voiceDuration = noVoice
+    ? lastScene
+    : Math.max(wordsFile!.duration ?? 0, meta.voice_duration ?? 0, words[words.length - 1].end + 0.3);
+  if (noVoice && voiceDuration <= 0) throw new Error(`${videoId}: "voice": "none" and no scenes with "end"`);
 
   return {
     videoId,
     fps,
     words,
-    captions: captionsFile ?? wordsToCaptions(words),
+    captions: noVoice ? [] : captionsFile ?? wordsToCaptions(words),
     segments: segmentsFile ?? [],
     storyboard: {...storyboard, scenes: storyboard.scenes ?? []},
     assets: assetsFile ?? [],

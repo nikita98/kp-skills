@@ -10,6 +10,11 @@ no TTS, no avatar, no HeyGen credits.
       Earlier audio/voice.wav and audio/words.json are moved to audio/old/<time>/. Then:
       python transcribe.py voice --folder <video folder> --script script/script_vN.json
 
+  python selfrec.py voice --folder <video folder> <file> [<file> ...]
+      voice only, no picture: the user records the voice-over on the phone (voice memo, any audio or video file) ->
+      audio/voice.wav (48 kHz mono, files joined in the given order, silence over 0.6 s at the ends trimmed).
+      For a handmade product ad: the live voice over the product shots. Then transcribe.py voice, as above.
+
   python selfrec.py segments --folder <video folder> [--take self/take_v1.mp4]
       after the storyboard: one segment per scene with shot "avatar" (the person in the frame) or "overlay"
       (the person in the background, graphics on top) -> avatar/segments.json with "trim" = start, so the template
@@ -93,15 +98,7 @@ def cmd_prepare(a) -> int:
     print(f"Собираю {take.relative_to(folder)} из {len(files)} файл(ов)…")
     if subprocess.run(args).returncode != 0 or not take.is_file():
         die("ffmpeg не собрал запись")
-    audio = folder / "audio"
-    audio.mkdir(exist_ok=True)
-    old = [p for p in (audio / "voice.wav", audio / "words.json", audio / "captions.json") if p.exists()]
-    if old:
-        dst = audio / "old" / time.strftime("%Y%m%d-%H%M%S")
-        dst.mkdir(parents=True, exist_ok=True)
-        for p in old:
-            p.rename(dst / p.name)
-        print(f"Прежняя озвучка перенесена в {dst.relative_to(folder)}")
+    audio = move_old_audio(folder)
     voice = audio / "voice.wav"
     r = subprocess.run([ff, "-hide_banner", "-loglevel", "error", "-y", "-i", str(take), "-vn", "-ac", "1",
                         "-ar", "48000", "-c:a", "pcm_s16le", str(voice)])
@@ -114,6 +111,50 @@ def cmd_prepare(a) -> int:
     print(f"Готово: {info['take']}, {dur:.1f} с; звук — audio/voice.wav.\n"
           f"Дальше: python transcribe.py voice --folder {folder} --script script/script_vN.json "
           f"(таймкоды слов по записи и сверка со сценарием)")
+    return 0
+
+
+def move_old_audio(folder: Path) -> Path:
+    audio = folder / "audio"
+    audio.mkdir(parents=True, exist_ok=True)
+    old = [p for p in (audio / "voice.wav", audio / "words.json", audio / "captions.json") if p.exists()]
+    if old:
+        dst = audio / "old" / time.strftime("%Y%m%d-%H%M%S")
+        dst.mkdir(parents=True, exist_ok=True)
+        for p in old:
+            p.rename(dst / p.name)
+        print(f"Прежняя озвучка перенесена в {dst.relative_to(folder)}")
+    return audio
+
+
+def cmd_voice(a) -> int:
+    folder = a.folder
+    files = [Path(f) for f in a.files]
+    for f in files:
+        if not f.is_file():
+            die(f"нет файла {f}")
+        if not has_audio(f):
+            die(f"в {f} нет звука")
+    audio = move_old_audio(folder)
+    voice = audio / "voice.wav"
+    ins = []
+    for f in files:
+        ins += ["-i", str(f)]
+    # Each file -> 48 kHz mono, joined; leading and trailing silence (< -45 dB, > 0.6 s) trimmed, 0.15 s kept.
+    trim = ("silenceremove=start_periods=1:start_silence=0.15:start_threshold=-45dB:detection=peak,"
+            "areverse,silenceremove=start_periods=1:start_silence=0.15:start_threshold=-45dB:detection=peak,areverse")
+    parts = "".join(f"[{i}:a]aresample=48000,aformat=channel_layouts=mono[a{i}];" for i in range(len(files)))
+    graph = parts + "".join(f"[a{i}]" for i in range(len(files))) + f"concat=n={len(files)}:v=0:a=1,{trim}[a]"
+    r = subprocess.run([tool("ffmpeg"), "-hide_banner", "-loglevel", "error", "-y", *ins, "-filter_complex", graph,
+                        "-map", "[a]", "-c:a", "pcm_s16le", str(voice)])
+    if r.returncode != 0 or not voice.is_file():
+        die("ffmpeg не собрал audio/voice.wav")
+    info = {"voice": "audio/voice.wav", "sources": [str(f) for f in files], "duration": round(duration(voice), 3),
+            "kind": "voice-only", "made": time.strftime("%Y-%m-%d %H:%M:%S")}
+    (folder / "self").mkdir(exist_ok=True)
+    (folder / "self" / "voice.json").write_text(json.dumps(info, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    print(f"Готово: audio/voice.wav, {info['duration']:.1f} с — живой голос без картинки.\n"
+          f"Дальше: python transcribe.py voice --folder {folder} --script script/script_vN.json")
     return 0
 
 
@@ -172,11 +213,14 @@ def main() -> int:
     p = sub.add_parser("prepare", help="запись → self/take_vN.mp4 и audio/voice.wav")
     p.add_argument("--folder", required=True, type=Path)
     p.add_argument("files", nargs="+", help="файлы записи по порядку")
+    p = sub.add_parser("voice", help="только голос, без картинки → audio/voice.wav")
+    p.add_argument("--folder", required=True, type=Path)
+    p.add_argument("files", nargs="+", help="файлы голоса по порядку (диктофон, аудио или видео)")
     p = sub.add_parser("segments", help="отрезки записи по раскадровке → avatar/segments.json")
     p.add_argument("--folder", required=True, type=Path)
     p.add_argument("--take", help="запись, путь от папки ролика (по умолчанию из self/take.json)")
     a = ap.parse_args()
-    return cmd_prepare(a) if a.cmd == "prepare" else cmd_segments(a)
+    return {"prepare": cmd_prepare, "voice": cmd_voice, "segments": cmd_segments}[a.cmd](a)
 
 
 if __name__ == "__main__":

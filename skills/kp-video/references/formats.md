@@ -8,7 +8,7 @@
 <project>/
   brief.md               эксперт, общее для всех тем: кто он и в чём эксперт, id голоса и аватара HeyGen,
                          обращение «ты/вы», аккаунты на площадках, ограничения; строки «Правила удержания»,
-                         «Аватар на экране», «Скиллы Remotion»
+                         «Аватар на экране», «Скиллы Remotion», «Поиск: платный | бесплатный»
   preferences.md         память о правках пользователя
   brand.json             визуальная система (на все темы; переопределение на ролик — kit в remotion/videos.json)
   setup/                 страница настроек (setup_page.py prepare): index.html, options.json; settings.json — последний выбор
@@ -19,7 +19,7 @@
                          venv, node_modules-папок и моделей в проекте нет: они общие на компьютер (additions.md, раздел 0)
   topics/<topic>/        тема роликов; <topic> — латиницей, например cooking, python-basics
     topic.md             ниша, аудитория, цель роликов, CTA и продукт, площадки, поисковые запросы,
-                         «Ритм монтажа»; дата создания
+                         «Ритм монтажа», «Вставки из роликов: да | нет»; дата создания
     research/
       index.md           точка входа в исследование темы (формат ниже)
       <YYYY-MM-DD>/      снимок исследования на дату; не перезаписывается, новое исследование — новая папка
@@ -94,7 +94,8 @@ topics/<topic>/videos/<date>_<slug>/
   audio/                 voice.wav, tts_request.json, tts_response.json, words.json, captions.json,
                          probe.json, probe_N.wav; old/<время>/ — прежние озвучки (tts переносит, не удаляет)
   avatar/                segments.json, v1.wav, v1.mp4|webm …
-  self/                  своя запись (selfrec.py prepare): take_v1.mp4 (1080×1920, 30 к/с), take.json — исходные файлы, длительность
+  self/                  своя запись (selfrec.py prepare): take_v1.mp4 (1080×1920, 30 к/с), take.json — исходные файлы, длительность;
+                         только голос (selfrec.py voice): voice.json — исходные файлы, длительность (звук — audio/voice.wav)
   storyboard/            storyboard.md, storyboard.json
   assets/                материалы, assets.json, stock_candidates.json
   out/                   test_vN.mp4, final_vN.mp4
@@ -214,19 +215,25 @@ topics/<topic>/videos/<date>_<slug>/
 Нельзя обещать: лечебные свойства
 Материалы: product/ — 6 фото, 2 видео на модели
 Маркировка: нужна, текст «Реклама. ИП …, erid …» | не нужна | не ответил
+Ручная работа: да
+Подача: голос в кадре | голос за кадром | музыка
 ```
+`Ручная работа: да` — режим ручной работы (`additions.md`, раздел 1): без голоса и аватара HeyGen, без моушн-дизайна и чужих вставок; `shares.py` проверяет. `Подача` — выбор пользователя.
 
 ## storyboard/storyboard.json
 ```json
-{"fps": 30, "size": [1080, 1920], "audio": "audio/voice.wav",
+{"fps": 30, "size": [1080, 1920], "audio": "audio/voice.wav", "voice": null,
  "music": {"asset": "a12", "under_speech_db": -22, "pause_db": -9, "fade_ms": 400, "loop": true},
  "cover": {"text": "Хук с *акцентом*", "avatar": "v1", "at": 1.2, "image": null, "zoom": 1.2},
- "scenes": [{"id": "s01", "start": 0.0, "end": 3.67, "phrase": "…", "shot": "avatar|overlay|motion|broll|image|product",
+ "scenes": [{"id": "s01", "start": 0.0, "end": 3.67, "phrase": "…", "shot": "avatar|overlay|motion|broll|image|product|clip",
    "avatar": "v1", "layout": "…", "assets": ["a03"], "motion": "mask reveal, stagger 40ms",
    "transition_in": "cut|wipe|zoom", "on_screen": [{"text": "29 $", "at_word": 18}],
    "sfx": [{"asset": "a10", "at": 3.6, "gain_db": -10}], "notes": "",
-   "avatar_layout": "full|bottom|circle|card|background|hidden", "captions": true}]}
+   "avatar_layout": "full|bottom|circle|card|background|hidden", "captions": true,
+   "media": {"asset": "a07", "fit": "cover|contain", "trim": 0, "zoom": 1.08, "focus_x": 0.5, "focus_y": 0.5,
+             "volume_db": null}}]}
 ```
+`"voice": "none"` — ролик без голоса (музыка и плашки): нет `voice.wav` и `words.json`, длительность — до конца последней сцены, `on_screen[].at` — в секундах. `media` — настоящее фото или видео сцены из `assets/` (шаблон, `Footage`; `montage.md`, «Реальные фото и видео»). `clip` — вставка из чужого ролика (`footage.py clip`).
 Уровни в дБ — относительно голоса. `transition_in: "brand"` — фирменный переход из `kit`. `captions: false` скрывает субтитры в сцене. `shot` — что главное в кадре сцены, по нему считаются доли экранного времени (`scripts/shares.py`, `additions.md`, раздел 8): `image` — статичные картинки (фото, скриншоты, иллюстрации), `product` — кадры товара, `broll` — видео-перебивки, `overlay` — графика поверх человека на фоне (`avatar_layout: "background"`: во весь кадр, затемнён по `kit.avatar.background_dim`, графика сцены — в `Front`). `cover` — обложка (`npm run cover`): текст хука, `*слово*` — акцентом, кадр аватара на секунде `at`.
 
 ## assets/assets.json
@@ -234,7 +241,7 @@ topics/<topic>/videos/<date>_<slug>/
 [{"id": "a03", "file": "assets/heygen_logo.svg", "kind": "logo|photo|video|music|sfx|font",
   "source": "https://…", "license": "…", "attribution": "…", "real": true}]
 ```
-`source` — откуда взят материал. `license` и `attribution` заполняет `stock.py`; у остальных материалов можно не писать, лицензию агент не проверяет (`additions.md`, раздел 0). Сток пишет сюда `stock.py download`; кандидаты поиска — `assets/stock_candidates.json`. `real: false` — сгенерированное изображение, не выдавать за реальное.
+`kind` у материала из интернета (`footage.py`): `photo` — `assets/img/…`, `url` — прямая ссылка на файл; `clip` — `assets/clips/…`, `title` ролика, `from` и `to` — секунды фрагмента в оригинале. Кандидаты поиска фото — `assets/footage_candidates.json`. `source` — откуда взят материал. `license` и `attribution` заполняет `stock.py`; у остальных материалов можно не писать, лицензию агент не проверяет (`additions.md`, раздел 0). Сток пишет сюда `stock.py download`; кандидаты поиска — `assets/stock_candidates.json`. `real: false` — сгенерированное изображение, не выдавать за реальное.
 
 ## refs/<platform>_<id>/rhythm.json
 ```json

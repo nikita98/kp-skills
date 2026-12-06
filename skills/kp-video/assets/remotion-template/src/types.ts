@@ -36,6 +36,18 @@ export type OnScreen = {text: string; at_word?: number; at?: number};
 
 export type Sfx = {asset?: string; file?: string; at: number; gain_db?: number};
 
+// Real photo or video of a scene (scenes/Footage.tsx): user's shots, photos and video fragments from the internet.
+export type Media = {
+  asset?: string;
+  file?: string;
+  trim?: number;
+  fit?: 'cover' | 'contain';
+  focus_x?: number;
+  focus_y?: number;
+  zoom?: number;
+  volume_db?: number | null;
+};
+
 export type Scene = {
   id: string;
   start: number;
@@ -44,6 +56,7 @@ export type Scene = {
   shot?: string;
   avatar?: string | null;
   avatar_layout?: AvatarLayout;
+  media?: Media;
   layout?: string;
   assets?: string[];
   motion?: string;
@@ -73,6 +86,9 @@ export type CoverSpec = {
 
 export type Storyboard = {
   fps?: number;
+  // "none": no voice-over, music and on-screen text only (no audio/voice.wav, no words.json);
+  // the video lasts until the end of the last scene.
+  voice?: 'none' | null;
   size?: [number, number];
   scenes: Scene[];
   music?: MusicSpec | null;

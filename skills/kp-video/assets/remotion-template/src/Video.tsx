@@ -79,7 +79,7 @@ const Timeline: React.FC<{showSafeZone: boolean; audioOnly: boolean}> = ({showSa
           </Sequence>
         ) : null}
         {audioOnly ? null : <CaptionsLayer />}
-        <VoiceTrack />
+        {data.storyboard.voice === 'none' ? null : <VoiceTrack />}
         <SfxTracks />
       </Sequence>
       <MusicTrack totalFrames={durationInFrames} />

@@ -7,6 +7,10 @@ Data sources:
   * YouTube Data API v3 (optional, free quota): key YOUTUBE_API_KEY, sent in the
     x-goog-api-key header. Used for YouTube when the key is present.
 
+Free mode (--free, before the subcommand): no ScrapeCreators credits are spent. Only YouTube Shorts through the
+YouTube Data API (YOUTUBE_API_KEY, free daily quota); Instagram and TikTok are not searched. ScrapeCreators gives
+more: Instagram and TikTok with views and dates; the user chooses (references/additions.md, section 2).
+
 Keys are read from the environment or from a .env file (--env, default: .env in the
 current directory or next to the repository root). Keys are never printed or written.
 
@@ -19,6 +23,7 @@ Subcommands (all print JSON to stdout, or to --out):
 
 Examples (Windows: python, macOS: python3):
   python competitors.py credits
+  python competitors.py --free search-videos --platform youtube --query "серьги ручной работы"
   python competitors.py search-accounts --platform tiktok --query "нейросети для контента"
   python competitors.py search-videos --platform instagram --query "нейросети рилс"
   python competitors.py account-videos --platform instagram --handle oireels --handle some.other \\
@@ -113,7 +118,13 @@ def http_get(url, headers, timeout=90):
         sys.exit("Network error for %s: %s" % (urllib.parse.urlparse(url).path, e.reason))
 
 
+FREE = False  # --free: ScrapeCreators is never called
+
+
 def sc(path, **params):
+    if FREE:
+        sys.exit("Free mode (--free): ScrapeCreators is not used. Free search covers YouTube only "
+                 "(YOUTUBE_API_KEY); Instagram and TikTok need ScrapeCreators credits.")
     params = {k: v for k, v in params.items() if v not in (None, "")}
     url = SC_BASE + path + ("?" + urllib.parse.urlencode(params) if params else "")
     return http_get(url, {"x-api-key": need("SCRAPECREATORS_API_KEY")})
@@ -193,10 +204,15 @@ def probe_yt_key():
             reason = "%s %s" % (",".join(r for r in reasons if r), err.get("message", ""))
         except Exception:
             pass
+        if FREE:
+            sys.exit("Free mode: YouTube Data API refused the key (HTTP %s: %s). Check the key: references/setup.md, "
+                     "YouTube card." % (e.code, reason.strip()))
         print("note: YouTube Data API refused the key (HTTP %s: %s); YouTube goes through ScrapeCreators "
               "(1 credit per request). Check the key: references/setup.md" % (e.code, reason.strip()),
               file=sys.stderr)
     except urllib.error.URLError as e:
+        if FREE:
+            sys.exit("Free mode: YouTube Data API unreachable (%s)." % e.reason)
         print("note: YouTube Data API unreachable (%s); YouTube goes through ScrapeCreators" % e.reason,
               file=sys.stderr)
     os.environ.pop("YOUTUBE_API_KEY", None)
@@ -204,6 +220,11 @@ def probe_yt_key():
 
 
 def need_platform(a):
+    if FREE and a.platform != "youtube":
+        sys.exit("Free mode (--free): %s is searched only through ScrapeCreators (credits). Free: --platform youtube."
+                 % a.platform)
+    if FREE and not have_yt_key():
+        sys.exit("Free mode (--free) needs YOUTUBE_API_KEY (free): python connect.py, card YouTube Data API.")
     if a.platform != "youtube":
         return
     if have_yt_key():
@@ -446,6 +467,8 @@ def main():
                                  epilog="Details and examples: see the module docstring (head of this file) "
                                         "and references/competitors.md.")
     ap.add_argument("--env", help="path to .env with SCRAPECREATORS_API_KEY / YOUTUBE_API_KEY")
+    ap.add_argument("--free", action="store_true",
+                    help="free mode: YouTube only via YOUTUBE_API_KEY, ScrapeCreators credits are not spent")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     def common(p):
@@ -491,6 +514,8 @@ def main():
     p.set_defaults(fn=table)
 
     a = ap.parse_args()
+    global FREE
+    FREE = a.free or os.environ.get("KP_FREE_SEARCH") == "1"
     load_env(a.env)
     if a.cmd in ("search-accounts", "search-videos", "account-videos"):
         need_platform(a)

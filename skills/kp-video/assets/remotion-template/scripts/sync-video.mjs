@@ -10,6 +10,7 @@
 //
 // Copies (same relative paths): audio/voice.wav, audio/words.json, audio/captions.json,
 // avatar/segments.json + clips, storyboard/storyboard.json, assets/ (all files).
+// Storyboard "voice": "none" (music and on-screen text only): no audio/voice.wav and words.json needed.
 // Brand: brand.json, its logo and kit sounds -> public/_brand/ (paths rewritten to file names).
 // Writes public/<video_id>/meta.json: voice duration, clip sizes, loudness (LUFS) of audio files.
 // Writes src/lib/fonts.generated.ts: imports of the brand fonts (checks cyrillic subset).
@@ -145,13 +146,19 @@ const compId = videoId.replace(/[^a-zA-Z0-9-]/g, '-');
 const out = path.join(PUBLIC, videoId);
 
 // ---------- video data ----------
-const words = readJson(path.join(videoDir, 'audio', 'words.json'));
-if (!Array.isArray(words.words) || words.words.length === 0) die('audio/words.json: no "words"');
-copy(path.join(videoDir, 'audio', 'voice.wav'), path.join(out, 'audio', 'voice.wav'));
-copy(path.join(videoDir, 'audio', 'words.json'), path.join(out, 'audio', 'words.json'));
-const captionsSrc = path.join(videoDir, 'audio', 'captions.json');
-if (fs.existsSync(captionsSrc)) copy(captionsSrc, path.join(out, 'audio', 'captions.json'));
-else console.log('NOTE: audio/captions.json missing - captions are built from words.json');
+const noVoice = readJson(path.join(videoDir, 'storyboard', 'storyboard.json'), true)?.voice === 'none';
+let words = {words: []};
+if (noVoice) {
+  console.log('NOTE: storyboard "voice": "none" - music and on-screen text only, no voice-over');
+} else {
+  words = readJson(path.join(videoDir, 'audio', 'words.json'));
+  if (!Array.isArray(words.words) || words.words.length === 0) die('audio/words.json: no "words"');
+  copy(path.join(videoDir, 'audio', 'voice.wav'), path.join(out, 'audio', 'voice.wav'));
+  copy(path.join(videoDir, 'audio', 'words.json'), path.join(out, 'audio', 'words.json'));
+  const captionsSrc = path.join(videoDir, 'audio', 'captions.json');
+  if (fs.existsSync(captionsSrc)) copy(captionsSrc, path.join(out, 'audio', 'captions.json'));
+  else console.log('NOTE: audio/captions.json missing - captions are built from words.json');
+}
 
 const segments = readJson(path.join(videoDir, 'avatar', 'segments.json'), true) ?? [];
 if (segments.length) copy(path.join(videoDir, 'avatar', 'segments.json'), path.join(out, 'avatar', 'segments.json'));
@@ -174,6 +181,11 @@ if (storyboard?.music) needed.add(assetFile(storyboard.music.asset ?? storyboard
 for (const sc of storyboard?.scenes ?? []) {
   for (const sfx of sc.sfx ?? []) needed.add(assetFile(sfx.asset ?? sfx.file));
   for (const a of sc.assets ?? []) needed.add(assetFile(a));
+  if (sc.media) {
+    const m = sc.media.asset ?? sc.media.file;
+    if (!m) die(`scene ${sc.id}: "media" without "asset" or "file"`);
+    needed.add(assetFile(m));
+  }
 }
 if (storyboard?.cover?.image) needed.add(storyboard.cover.image);
 for (const rel of needed) {
@@ -262,7 +274,7 @@ if (!fs.existsSync(fontsFile) || fs.readFileSync(fontsFile, 'utf8') !== fontsTs)
 // ---------- meta: durations, clip sizes, loudness ----------
 const meta = {voice_duration: null, clips: {}, lufs: {}};
 if (args.measure && hasFfmpeg()) {
-  const pv = probe(path.join(out, 'audio', 'voice.wav'));
+  const pv = noVoice ? null : probe(path.join(out, 'audio', 'voice.wav'));
   meta.voice_duration = pv ? Math.round(parseFloat(pv.format.duration) * 1000) / 1000 : null;
   for (const s of segments) {
     const p = probe(path.join(out, s.clip));
@@ -276,7 +288,11 @@ if (args.measure && hasFfmpeg()) {
       };
     }
   }
-  const audioFiles = new Set(['audio/voice.wav']);
+  const audioFiles = new Set(noVoice ? [] : ['audio/voice.wav']);
+  // Footage with its own sound (media.volume_db): measured too, so the level is relative to the voice.
+  for (const sc of storyboard?.scenes ?? []) {
+    if (sc.media && sc.media.volume_db !== undefined && sc.media.volume_db !== null) audioFiles.add(assetFile(sc.media.asset ?? sc.media.file));
+  }
   if (storyboard?.music) audioFiles.add(assetFile(storyboard.music.asset ?? storyboard.music.file));
   for (const sc of storyboard?.scenes ?? []) for (const sfx of sc.sfx ?? []) audioFiles.add(assetFile(sfx.asset ?? sfx.file));
   for (const rel of audioFiles) {

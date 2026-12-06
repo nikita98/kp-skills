@@ -14,6 +14,9 @@ Examples:
   python heygen.py avatar --segments avatar/segments.json --look <look_id> [--motion-prompt "..."] [--engine avatar_v] [--webm] [--only v1,v3] [--dry-run]
 
 Per-segment overrides in segments.json: "look", "motion_prompt", "engine".
+Voice: the whole script in one TTS call. Avatar video: ONLY the segments where the talking head is on screen
+(about 30% of the voice); montage parts get no avatar video. `avatar` refuses segments longer than 60% of the voice
+without --allow-long (credits), and a segment that covers the whole voice.
 API facts and sources: ../references/heygen.md
 """
 from __future__ import annotations
@@ -547,6 +550,15 @@ def cmd_avatar(a) -> None:
     only = set(a.only.split(",")) if a.only else None
     todo = [s for s in segs if (only is None or s["id"] in only)]
     secs = sum(s["duration"] for s in todo)
+    total = sum(s["duration"] for s in segs)
+    voice = seg_path.parent.parent / "audio" / "voice.wav"
+    vdur = media_duration(voice) if voice.is_file() else 0.0
+    if vdur and not a.allow_long:
+        # Avatar video only where the talking head is on screen; montage parts are not generated (credits).
+        if total > 0.6 * vdur:
+            die(f"отрезки аватара — {total:.1f} с из {vdur:.1f} с озвучки ({100 * total / vdur:.0f}%). Видео аватара "
+                "генерируется только на участки с говорящей головой (около 30%), на монтажные участки — нет. Сократи "
+                "--ranges в heygen.py segments; нужен аватар на большую часть ролика по просьбе пользователя — --allow-long.")
     for s in todo:
         s["_look"] = s.get("look") or a.look
         s["_motion"] = s.get("motion_prompt") or a.motion_prompt
@@ -663,6 +675,8 @@ def main() -> None:
     p.add_argument("--webm", action="store_true"); p.add_argument("--resolution", default="1080p")
     p.add_argument("--engine", help="avatar_iv, avatar_v, avatar_iii, heygen-avatar-6 …; по умолчанию решает HeyGen; поле engine отрезка перекрывает")
     p.add_argument("--only"); p.add_argument("--timeout", type=int, default=1800)
+    p.add_argument("--allow-long", action="store_true",
+                   help="разрешить отрезки длиннее 60%% озвучки (пользователь просит аватар почти на весь ролик)")
     p.add_argument("--dry-run", action="store_true", help="показать параметры клипов, ничего не отправлять")
     p.set_defaults(fn=cmd_avatar)
     a = ap.parse_args()

@@ -35,7 +35,7 @@
 | Этап | Ключ | Без ключа |
 |---|---|---|
 | Исследование (`research`) | `SCRAPECREATORS_API_KEY` — обязателен | нет просмотров и дат; поиск браузером только после отказа пользователя |
-| Исследование (`research`) | `YOUTUBE_API_KEY` — по желанию, сам не предлагай | YouTube через ScrapeCreators: тратит кредиты, у Shorts нет канала и даты |
+| Исследование (`research`) | `YOUTUBE_API_KEY` — по желанию; предлагай как бесплатный вариант поиска | YouTube через ScrapeCreators: тратит кредиты, у Shorts нет канала и даты; бесплатного поиска нет |
 | Скачивание роликов | вход в соцсети — по желанию | Instagram — не все ролики, TikTok — 540–720p |
 | Озвучка, аватар (`voice`, `avatar`) | `HEYGEN_API_KEY` — обязателен | ролик не собрать |
 | Сток (`stock`) | `PIXABAY_API_KEY` — по желанию (`PEXELS_API_KEY` — выдача приостановлена, сам не предлагай) | перебивки — моушн-дизайном и материалами пользователя |
@@ -93,7 +93,7 @@
 ### YouTube Data API — `YOUTUBE_API_KEY`
 | | |
 |---|---|
-| Зачем | Поиск Shorts и каналов YouTube бесплатно, без кредитов ScrapeCreators. Необязателен: без него YouTube идёт через ScrapeCreators. |
+| Зачем | Поиск Shorts и каналов YouTube бесплатно, без кредитов ScrapeCreators. Даёт бесплатный режим исследования (`competitors.py --free`, `additions.md`, раздел 2): только YouTube, Instagram и TikTok в нём не ищутся. Без ключа YouTube идёт через ScrapeCreators. |
 | Как получить | 1. Войти на https://console.cloud.google.com. 2. Создать проект: выбор проекта вверху → New Project → Create; выбрать его. 3. Включить API: https://console.cloud.google.com/apis/library/youtube.googleapis.com → Enable. 4. Ключ: https://console.cloud.google.com/apis/credentials → Create credentials → API key. 5. Желательно: Edit API key → API restrictions → Restrict key → открыть список Select APIs, промотать его вниз до конца и отметить последний пункт — YouTube Data API v3 → OK → Save. |
 | Оплата | Бесплатная квота в сутки (поиск дороже остальных запросов) — объём проверить на https://developers.google.com/youtube/v3/getting-started |
 | Если не работает | `competitors.py` проверяет ключ перед работой и при отказе переходит на ScrapeCreators. Ответ `403 ACCESS_DENIED` (Permission denied on the service) при включённом API — в ограничениях ключа выбран другой API: открыть ключ в Credentials, в Selected APIs должен быть YouTube Data API v3. |
