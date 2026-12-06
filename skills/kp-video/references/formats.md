@@ -100,6 +100,8 @@ topics/<topic>/videos/<date>_<slug>/
   assets/                материалы, assets.json, stock_candidates.json; sources/ — скачанные оригиналы роликов (footage.py)
   out/                   test_vN.mp4, final_vN.mp4
   qa/                    report.json, report.md, contact_sheet.png, safe_zone.png, lipsync.json (scripts/lipsync.py), shares.json (scripts/shares.py)
+  publish/               post.json (что и куда публиковать), log.json (журнал публикаций), upload.mp4 (тот же ролик с moov
+                         в начале), telegram.mp4 (сжатая копия, если ролик больше 50 МБ) — scripts/publish.py
 ```
 
 ## progress.json
@@ -269,6 +271,32 @@ topics/<topic>/videos/<date>_<slug>/
 - Вывод: хуки до 6 слов.
 ```
 Один файл на эксперта, для всех тем. Агент читает файл перед роликом; дописывает журнал после правок на точке и в конце ролика; повторившуюся правку переносит в «Правила».
+
+## publish/post.json
+Пишет агент перед публикацией (`additions.md`, раздел 13). Площадки — те ключи, что есть в файле; лишние не добавляй.
+```json
+{
+ "file": "out/final_v2.mp4",
+ "telegram": {"caption": "Серьги за 3 шага — как я их делаю\n#ручнаяработа"},
+ "youtube": {"title": "Серьги за 3 шага #shorts", "description": "…", "tags": ["серьги", "ручная работа"],
+             "privacy": "public", "made_for_kids": false, "publish_at": null},
+ "instagram": {"caption": "…", "share_to_feed": true, "thumb_offset_ms": 1500, "video_url": null},
+ "tiktok": {"caption": "…", "mode": "inbox"}
+}
+```
+- `file` — путь от папки ролика. Обложку площадки берут из кадра: Instagram — `thumb_offset_ms` (или `cover_url` — публичная ссылка на картинку), TikTok `direct` — `cover_ms`.
+- Длина текста: Telegram — до 1024 знаков, Instagram и TikTok — до 2200, название YouTube — до 100.
+- `youtube.privacy`: `public` | `unlisted` | `private`; `publish_at` — время выхода в ISO 8601 (ролик приватный до него).
+- `tiktok.mode`: `inbox` (в черновики приложения, по умолчанию) | `direct` (сразу; тогда обязателен `privacy`, его выбирает пользователь: `PUBLIC_TO_EVERYONE`, `MUTUAL_FOLLOW_FRIENDS`, `FOLLOWER_OF_CREATOR`, `SELF_ONLY`; ещё `disable_comment`, `disable_duet`, `disable_stitch`, `brand_content`, `brand_organic`).
+- `instagram.video_url` — публичная ссылка на этот же файл (раздел 13, «Instagram: ссылка на файл»).
+
+## publish/log.json
+Пишет `publish.py`: список записей, по одной на публикацию.
+```json
+[{"platform": "youtube", "file": "out/final_v2.mp4", "sha256": "…", "at": "2026-12-06T14:05:11+03:00",
+  "status": "published", "id": "VID123", "url": "https://youtube.com/shorts/VID123", "privacy": "public", "note": "Shorts"}]
+```
+`status`: `published` | `scheduled` (YouTube с `publish_at`) | `sent` (TikTok: в черновиках, ждёт пользователя) | `processing` | `failed` (с `error`). Файл с тем же `sha256` на ту же площадку повторно не публикуется без `--again`.
 
 ## report.md
 ```

@@ -90,6 +90,77 @@
       <div class="msg"></div>
     </div>
 
+    <h2 style="margin:30px 0 4px">Публикация в соцсети</h2>
+    <p class="lead">По желанию. Агент выкладывает готовый ролик сам — только после вашего «да». Подключайте только те площадки, куда публикуете. Агент проведёт по шагам; подробно — в инструкции скилла (setup.md, «Публикация»).</p>
+
+    <div class="card" data-key="TELEGRAM_BOT_TOKEN">
+      <div class="head"><h2>Telegram</h2><span class="tag">канал</span><span class="status none">…</span></div>
+      <div class="why">Бот публикует ролик в ваш канал. Около 3 минут.</div>
+      <ol>
+        <li>Откройте <a href="https://t.me/BotFather" target="_blank" rel="noopener">@BotFather</a>, отправьте <b>/newbot</b>, придумайте имя и адрес бота (кончается на bot).</li>
+        <li>Скопируйте токен из ответа (строка вида 123456:ABC…) и вставьте сюда.</li>
+        <li>В канале: Управление каналом → Администраторы → Добавить → найдите бота → разрешите публиковать сообщения.</li>
+      </ol>
+      <p class="cost">Бесплатно. Ролики до 50 МБ (больше — агент сожмёт).</p>
+      <div class="row"><a class="btn ghost" href="https://t.me/BotFather" target="_blank" rel="noopener">Открыть BotFather</a><input type="password" placeholder="Вставьте токен бота" autocomplete="off"><button>Сохранить</button></div>
+      <div class="msg"></div>
+    </div>
+
+    <div class="card" data-key="INSTAGRAM_ACCESS_TOKEN">
+      <div class="head"><h2>Instagram Reels</h2><span class="tag">профессиональный аккаунт</span><span class="status none">…</span></div>
+      <div class="why">Публикация Reels от имени вашего аккаунта. Аккаунт должен быть профессиональным (автор или бизнес) — переключается в приложении Instagram: Настройки → Тип аккаунта и инструменты. Около 15 минут.</div>
+      <ol>
+        <li>Нажмите «Создать приложение Meta», войдите через Facebook, создайте приложение; в сценариях выберите «Управление сообщениями и контентом в Instagram».</li>
+        <li>В приложении: Instagram → «Настройка API с входом через Instagram» → «Создать маркеры доступа» → «Добавить аккаунт», войдите в свой Instagram.</li>
+        <li>Нажмите «Создать маркер» у аккаунта, скопируйте и вставьте сюда. Агент сам продлевает его раз в неделю.</li>
+      </ol>
+      <p class="cost">Бесплатно. Аккаунт разработчика Meta создаётся при первом входе.</p>
+      <div class="row"><a class="btn ghost" href="https://developers.facebook.com/apps/creation/" target="_blank" rel="noopener">Создать приложение Meta</a><input type="password" placeholder="Вставьте маркер доступа" autocomplete="off"><button>Сохранить</button></div>
+      <div class="msg"></div>
+    </div>
+
+    <div class="card" data-key="YOUTUBE_CLIENT_ID">
+      <div class="head"><h2>YouTube Shorts — ID клиента</h2><span class="tag">Google Cloud</span><span class="status none">…</span></div>
+      <div class="why">Загрузка Shorts на ваш канал. Около 15 минут; можно взять тот же проект, что для ключа YouTube выше.</div>
+      <ol>
+        <li>Включите <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noopener">YouTube Data API v3</a> в проекте.</li>
+        <li><a href="https://console.cloud.google.com/auth/branding" target="_blank" rel="noopener">Экран согласия OAuth</a>: название — любое, тип — «Внешние» (External), ваш email.</li>
+        <li><a href="https://console.cloud.google.com/auth/audience" target="_blank" rel="noopener">Аудитория</a>: «Опубликовать приложение» (In production) — иначе вход слетает каждые 7 дней.</li>
+        <li>«Создать клиента» → тип «Приложение для ПК» (Desktop app) → скопируйте ID клиента сюда, секрет — в поле ниже.</li>
+      </ol>
+      <p class="cost">Бесплатно, в пределах суточной квоты API. Потом агент откроет вход в Google: на предупреждении «Приложение не проверено» нажмите «Дополнительно» → «Перейти».</p>
+      <div class="row"><a class="btn ghost" href="https://console.cloud.google.com/auth/clients/create" target="_blank" rel="noopener">Создать клиента</a><input type="password" placeholder="…apps.googleusercontent.com" autocomplete="off"><button>Сохранить</button></div>
+      <div class="msg"></div>
+    </div>
+
+    <div class="card" data-key="YOUTUBE_CLIENT_SECRET">
+      <div class="head"><h2>YouTube Shorts — секрет клиента</h2><span class="status none">…</span></div>
+      <div class="why">Из того же окна, где ID клиента (строка начинается на GOCSPX-).</div>
+      <div class="row"><input type="password" placeholder="Вставьте секрет клиента" autocomplete="off"><button>Сохранить</button></div>
+      <div class="msg"></div>
+    </div>
+
+    <div class="card" data-key="TIKTOK_CLIENT_KEY">
+      <div class="head"><h2>TikTok — Client key</h2><span class="tag">TikTok for Developers</span><span class="status none">…</span></div>
+      <div class="why">Агент отправляет ролик в черновики вашего TikTok — вы открываете уведомление в приложении и нажимаете «Опубликовать». Около 20 минут.</div>
+      <ol>
+        <li>Нажмите «Открыть TikTok for Developers», войдите, Manage apps → Connect an app (тип — для себя).</li>
+        <li>Платформа — Desktop; продукты — Login Kit и Content Posting API; разрешения — user.info.basic, video.upload, video.publish.</li>
+        <li>Redirect URI для Desktop: <code>http://127.0.0.1:8772/callback/</code></li>
+        <li>Включите Sandbox, добавьте свой аккаунт TikTok в Target users; скопируйте Client key сюда, Client secret — ниже.</li>
+      </ol>
+      <p class="cost">Бесплатно. Без проверки приложения TikTok сразу публиковать можно только приватно — поэтому ролик идёт в черновики.</p>
+      <div class="row"><a class="btn ghost" href="https://developers.tiktok.com/apps/" target="_blank" rel="noopener">Открыть TikTok for Developers</a><input type="password" placeholder="Вставьте Client key" autocomplete="off"><button>Сохранить</button></div>
+      <div class="msg"></div>
+    </div>
+
+    <div class="card" data-key="TIKTOK_CLIENT_SECRET">
+      <div class="head"><h2>TikTok — Client secret</h2><span class="status none">…</span></div>
+      <div class="why">С той же страницы приложения, рядом с Client key.</div>
+      <div class="row"><input type="password" placeholder="Вставьте Client secret" autocomplete="off"><button>Сохранить</button></div>
+      <div class="msg"></div>
+    </div>
+
     <div class="done"><button id="finish">Готово</button><span class="cost" id="hint"></span></div>
     <p class="note">Ключи хранятся на этом компьютере в файле <code id="file"></code>. Не отправляйте этот файл и ключи никому.</p>
   </section>

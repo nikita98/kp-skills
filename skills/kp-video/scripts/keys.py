@@ -35,6 +35,13 @@ KEYS = [
      "стоковые видео и фото для перебивок", "Pixabay", True),
     ("PEXELS_API_KEY", ["stock"], False,
      "второй сток видео и фото (выдача новых ключей приостановлена)", "Pexels", False),
+    # publishing: only the platforms the user posts to (additions.md, section 13); sign-ins — publish.py status
+    ("TELEGRAM_BOT_TOKEN", ["publish"], False, "публикация в канал Telegram", "Публикация: Telegram", False),
+    ("INSTAGRAM_ACCESS_TOKEN", ["publish"], False, "публикация Reels", "Публикация: Instagram", False),
+    ("YOUTUBE_CLIENT_ID", ["publish"], False, "загрузка Shorts (вместе с секретом)", "Публикация: YouTube", False),
+    ("YOUTUBE_CLIENT_SECRET", ["publish"], False, "загрузка Shorts (вместе с ID)", "Публикация: YouTube", False),
+    ("TIKTOK_CLIENT_KEY", ["publish"], False, "отправка в TikTok (вместе с секретом)", "Публикация: TikTok", False),
+    ("TIKTOK_CLIENT_SECRET", ["publish"], False, "отправка в TikTok (вместе с ключом)", "Публикация: TikTok", False),
 ]
 STAGES = sorted({s for _, st, *_ in KEYS for s in st})
 
@@ -104,14 +111,17 @@ def main() -> int:
             need = "обязателен" if r["required"] else "по желанию"
             print(f"{mark}  {r['key']:<24} {need:<11} {', '.join(r['stages']):<13} {r['what']}"
                   + (f"  [{r['where']}]" if r["set"] else f"  → setup.md, «{r['setup_card']}»"
-                     + ("" if r["offer"] else "; сам не предлагай")))
+                     + ("" if r["offer"] else "; только для площадок, куда публикует пользователь"
+                        if "publish" in r["stages"] else "; сам не предлагай")))
         if not rows:
             print("ключей для этого этапа нет")
         if a.stage == "research":
             print("Выбор пользователя: платный поиск (ScrapeCreators — Instagram, TikTok, YouTube, лучше) или "
                   "бесплатный (только YouTube: competitors.py --free; ключ YOUTUBE_API_KEY по желанию — с ним точные "
                   "даты) — additions.md, раздел 2. Выбран бесплатный — проверяй с --free.")
-        if rows and any(r["offer"] and not r["set"] for r in rows):
+        if a.stage == "publish":
+            print("Входы и канал — python scripts/publish.py status; порядок — additions.md, раздел 13.")
+        if rows and any((r["offer"] or a.stage == "publish") and not r["set"] for r in rows):
             print("Подключить: python scripts/connect.py — страница, где пользователь вставляет ключи; "
                   "они сохраняются для всех проектов этого компьютера")
     return 2 if missing_required else 0
