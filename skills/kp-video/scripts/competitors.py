@@ -7,9 +7,11 @@ Data sources:
   * YouTube Data API v3 (optional, free quota): key YOUTUBE_API_KEY, sent in the
     x-goog-api-key header. Used for YouTube when the key is present.
 
-Free mode (--free, before the subcommand): no ScrapeCreators credits are spent. Only YouTube Shorts through the
-YouTube Data API (YOUTUBE_API_KEY, free daily quota); Instagram and TikTok are not searched. ScrapeCreators gives
-more: Instagram and TikTok with views and dates; the user chooses (references/additions.md, section 2).
+Free mode (--free, before the subcommand): no ScrapeCreators credits are spent. Only YouTube Shorts: through the
+YouTube Data API if YOUTUBE_API_KEY is set (free daily quota; views, likes, dates), otherwise through yt-dlp without
+any key (views and duration; approximate dates in search, none for account videos; rounded views on channel pages). Instagram and TikTok are not searched. ScrapeCreators gives more:
+Instagram and TikTok with views and dates; the user chooses (references/additions.md, section 2).
+Without --free, YouTube goes: YOUTUBE_API_KEY -> ScrapeCreators (1 credit) -> yt-dlp if neither key is set.
 
 Keys are read from the environment or from a .env file (--env, default: .env in the
 current directory or next to the repository root). Keys are never printed or written.
@@ -50,6 +52,7 @@ RU) -> the user needs a VPN; login errors -> offer the login profile. Without lo
 research.md, do not invent the content.
 """
 import argparse
+import subprocess
 import datetime as dt
 import json
 import os
@@ -101,6 +104,10 @@ def need(name):
     return v
 
 
+class YtRefused(Exception):
+    """YouTube Data API refused mid-run (quota spent, key revoked): the command is re-run without the key."""
+
+
 def http_get(url, headers, timeout=90):
     req = urllib.request.Request(url, headers=dict(headers, **{"User-Agent": UA}))
     try:
@@ -112,6 +119,8 @@ def http_get(url, headers, timeout=90):
             body = e.read().decode("utf-8", "replace")[:300]
         except Exception:
             pass
+        if url.startswith(YT_BASE) and e.code in (400, 403):
+            raise YtRefused("HTTP %s: %s" % (e.code, body[:200]))
         # the URL is never printed: it can carry request data, headers carry the keys
         sys.exit("HTTP %s from %s: %s" % (e.code, urllib.parse.urlparse(url).path, body))
     except urllib.error.URLError as e:
@@ -124,7 +133,7 @@ FREE = False  # --free: ScrapeCreators is never called
 def sc(path, **params):
     if FREE:
         sys.exit("Free mode (--free): ScrapeCreators is not used. Free search covers YouTube only "
-                 "(YOUTUBE_API_KEY); Instagram and TikTok need ScrapeCreators credits.")
+                 "(with YOUTUBE_API_KEY or without a key); Instagram and TikTok need ScrapeCreators credits.")
     params = {k: v for k, v in params.items() if v not in (None, "")}
     url = SC_BASE + path + ("?" + urllib.parse.urlencode(params) if params else "")
     return http_get(url, {"x-api-key": need("SCRAPECREATORS_API_KEY")})
@@ -138,6 +147,38 @@ def yt(path, **params):
 
 def have_yt_key():
     return bool(os.environ.get("YOUTUBE_API_KEY"))
+
+
+def yt_keyless():
+    """YouTube through yt-dlp: free mode without a YouTube key, or no key at all."""
+    return not have_yt_key() and (FREE or not os.environ.get("SCRAPECREATORS_API_KEY"))
+
+
+def ytdlp_json(target, end):
+    """yt-dlp --flat-playlist -J through the shared environment (shared.py); no key, public pages only."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    cmd = [sys.executable, os.path.join(here, "shared.py"), "yt-dlp", "--no-warnings", "--flat-playlist", "-J",
+           "--extractor-args", "youtubetab:approximate_date",  # "3 weeks ago" -> date, in search results
+           "--playlist-end", str(end), target]
+    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if r.returncode != 0:
+        err = [x for x in (r.stderr or "").splitlines() if "ERROR" in x] or (r.stderr or "").splitlines()[-1:]
+        msg = err[-1] if err else "no answer"
+        if "does not have a shorts tab" in msg.lower() or "404" in msg:
+            return {"entries": []}
+        sys.exit("yt-dlp (YouTube without key) failed: %s. No connection to YouTube - check the internet or VPN; "
+                 "the error repeats on every query - update yt-dlp: python shared.py yt-dlp -U" % msg[:300])
+    try:
+        return json.loads(r.stdout or "{}")
+    except ValueError:
+        sys.exit("yt-dlp (YouTube without key) returned no JSON; update yt-dlp: python shared.py yt-dlp -U")
+
+
+def yt_url(entry):
+    u = entry.get("url") or ""
+    if not u.startswith("http"):
+        u = "https://www.youtube.com/watch?v=" + (entry.get("id") or u)
+    return u
 
 
 # ---------------------------------------------------------------- helpers
@@ -205,16 +246,16 @@ def probe_yt_key():
         except Exception:
             pass
         if FREE:
-            sys.exit("Free mode: YouTube Data API refused the key (HTTP %s: %s). Check the key: references/setup.md, "
-                     "YouTube card." % (e.code, reason.strip()))
-        print("note: YouTube Data API refused the key (HTTP %s: %s); YouTube goes through ScrapeCreators "
-              "(1 credit per request). Check the key: references/setup.md" % (e.code, reason.strip()),
-              file=sys.stderr)
+            print("note: YouTube Data API refused the key (HTTP %s: %s); free search goes on without the key "
+                  "(yt-dlp). Check the key: references/setup.md, YouTube card." % (e.code, reason.strip()),
+                  file=sys.stderr)
+        else:
+                print("note: YouTube Data API refused the key (HTTP %s: %s); YouTube goes through ScrapeCreators "
+                  "(1 credit per request). Check the key: references/setup.md" % (e.code, reason.strip()),
+                  file=sys.stderr)
     except urllib.error.URLError as e:
-        if FREE:
-            sys.exit("Free mode: YouTube Data API unreachable (%s)." % e.reason)
-        print("note: YouTube Data API unreachable (%s); YouTube goes through ScrapeCreators" % e.reason,
-              file=sys.stderr)
+        print("note: YouTube Data API unreachable (%s); YouTube goes %s" % (
+            e.reason, "without the key (yt-dlp)" if FREE else "through ScrapeCreators"), file=sys.stderr)
     os.environ.pop("YOUTUBE_API_KEY", None)
     return False
 
@@ -223,13 +264,15 @@ def need_platform(a):
     if FREE and a.platform != "youtube":
         sys.exit("Free mode (--free): %s is searched only through ScrapeCreators (credits). Free: --platform youtube."
                  % a.platform)
-    if FREE and not have_yt_key():
-        sys.exit("Free mode (--free) needs YOUTUBE_API_KEY (free): python connect.py, card YouTube Data API.")
     if a.platform != "youtube":
         return
     if have_yt_key():
         probe_yt_key()
-    else:
+    if yt_keyless():
+        print("note: YouTube without key (yt-dlp): views and duration; dates approximate in search (date_approx), "
+              "none for account videos; views on channel pages rounded (21K); no likes. With YOUTUBE_API_KEY (free) - "
+              "exact numbers and dates: python connect.py, card YouTube Data API.", file=sys.stderr)
+    elif not have_yt_key():
         print("note: YOUTUBE_API_KEY not set, YouTube goes through ScrapeCreators (1 credit per request)",
               file=sys.stderr)
 
@@ -251,7 +294,17 @@ def search_accounts(a):
                         "followers": u.get("follower_count"),
                         "url": "https://www.tiktok.com/@%s" % u.get("unique_id")})
     elif a.platform == "youtube":
-        if have_yt_key():
+        if yt_keyless():
+            d = ytdlp_json("https://www.youtube.com/results?" + urllib.parse.urlencode(
+                {"search_query": a.query, "sp": "EgIQAg=="}), a.limit)  # sp: channels only
+            for ch in d.get("entries") or []:
+                if not ch or not ch.get("channel_id"):
+                    continue
+                out.append({"platform": "youtube", "handle": (ch.get("uploader_id") or "").lstrip("@") or None,
+                            "name": ch.get("title") or ch.get("channel"), "channel_id": ch.get("channel_id"),
+                            "followers": ch.get("channel_follower_count"),
+                            "url": "https://www.youtube.com/channel/" + ch["channel_id"]})
+        elif have_yt_key():
             s = yt("/search", part="snippet", type="channel", q=a.query, maxResults=min(a.limit, 50))
             ids = [i["id"]["channelId"] for i in s.get("items", [])]
             if ids:
@@ -297,7 +350,27 @@ def search_videos(a):
                          "duration_s": (v.get("video") or {}).get("duration", 0) / 1000.0 or None,
                          "lang": v.get("desc_language"), "title": (v.get("desc") or "")[:200]})
     elif a.platform == "youtube":
-        if have_yt_key():
+        if yt_keyless():
+            # YouTube ignores sort-by-views in search URLs (checked 06.12.2026): take a wider search, keep videos
+            # up to 180 s (Shorts) and sort here.
+            # the plain query finds the viral ones, "#shorts" adds more Shorts (06.12.2026: 4 vs 16 of 30); merged
+            n = min(max(a.limit * 2, 30), 100)
+            seen = set()
+            entries = []
+            for q in (a.query, a.query + " #shorts"):
+                entries += ytdlp_json("ytsearch%d:%s" % (n, q), n).get("entries") or []
+            for e in entries:
+                if not e or not e.get("id") or e["id"] in seen or (e.get("duration") or 0) > 180:
+                    continue
+                seen.add(e["id"])
+                vids.append({"platform": "youtube", "account": e.get("channel") or e.get("uploader"),
+                             "channel_id": e.get("channel_id"), "url": yt_url(e),
+                             "date": iso_from_unix(e.get("timestamp")), "date_approx": bool(e.get("timestamp")),
+                             "views": e.get("view_count"), "likes": None, "duration_s": e.get("duration"),
+                             "title": (e.get("title") or "")[:200]})
+            if a.sort_yt == "viewCount":
+                vids.sort(key=lambda v: v["views"] or 0, reverse=True)
+        elif have_yt_key():
             s = yt("/search", part="snippet", type="video", videoDuration="short", q=a.query,
                    order=a.sort_yt, maxResults=min(a.limit, 50))
             ids = [i["id"]["videoId"] for i in s.get("items", [])]
@@ -359,7 +432,14 @@ def fetch_account(platform, handle, pages):
             if not cursor or not d.get("has_more", True):
                 break
     elif platform == "youtube":
-        if have_yt_key():
+        if yt_keyless():
+            base = "https://www.youtube.com/" + ("channel/" + handle if handle.startswith("UC") else "@" + handle.lstrip("@"))
+            d = ytdlp_json(base + "/shorts", 30 * pages)  # newest first
+            for e in d.get("entries") or []:
+                if e:
+                    vids.append({"url": yt_url(e), "date": None, "views": e.get("view_count"), "likes": None,
+                                 "title": (e.get("title") or "")[:200]})
+        elif have_yt_key():
             vids = yt_account(handle, pages)
         else:
             token = None
@@ -415,6 +495,9 @@ def account_videos(a):
     for h in a.handle:
         h = clean_handle(h)
         vids = fetch_account(a.platform, h, a.pages)
+        if not vids:
+            print("note: %s %s: no videos (no such account, or no Shorts/Reels) - check the handle" % (a.platform, h),
+                  file=sys.stderr)
         med = analyse(vids, a.factor)
         accounts.append({"platform": a.platform, "handle": h, "videos_fetched": len(vids),
                          "median_views": med, "factor": a.factor,
@@ -442,7 +525,8 @@ def table(a):
                 continue
             ratio = "x%.1f" % v["ratio"] if v.get("ratio") else "нет данных"
             rows.append("| %s (%s) | %s | %s | %s | %s | %s |" % (
-                acc["handle"], acc["platform"], v.get("url") or "", v.get("date") or "нет данных",
+                acc["handle"], acc["platform"], v.get("url") or "",
+                ("≈" if v.get("date_approx") else "") + (v.get("date") or "нет данных"),
                 fmt(v.get("views")), fmt(acc.get("median_views")), ratio))
     text = "\n".join(rows) + "\n"
     if a.out:
@@ -468,7 +552,8 @@ def main():
                                         "and references/competitors.md.")
     ap.add_argument("--env", help="path to .env with SCRAPECREATORS_API_KEY / YOUTUBE_API_KEY")
     ap.add_argument("--free", action="store_true",
-                    help="free mode: YouTube only via YOUTUBE_API_KEY, ScrapeCreators credits are not spent")
+                    help="free mode: YouTube only (YOUTUBE_API_KEY or yt-dlp without key), ScrapeCreators credits "
+                         "are not spent")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     def common(p):
@@ -519,7 +604,14 @@ def main():
     load_env(a.env)
     if a.cmd in ("search-accounts", "search-videos", "account-videos"):
         need_platform(a)
-    a.fn(a)
+    try:
+        a.fn(a)
+    except YtRefused as e:
+        os.environ.pop("YOUTUBE_API_KEY", None)
+        print("note: YouTube Data API refused during the run (%s); repeating %s" % (
+            e, "without the key (yt-dlp)" if yt_keyless() else "through ScrapeCreators (1 credit per request)"),
+            file=sys.stderr)
+        a.fn(a)
 
 
 if __name__ == "__main__":

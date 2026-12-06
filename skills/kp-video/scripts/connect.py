@@ -215,7 +215,9 @@ class Handler(BaseHTTPRequestHandler):
 
 def summary() -> int:
     bad_required = 0
-    free_search = bool(current("YOUTUBE_API_KEY")[0])  # research can go free, YouTube only (additions.md, section 2)
+    # research can go free (YouTube only, with or without the YouTube key; additions.md, section 2): ScrapeCreators
+    # is marked required only until any search route is set up
+    free_search = bool(current("YOUTUBE_API_KEY")[0])
     for name, title, req, shown in SERVICES:
         if name == "SCRAPECREATORS_API_KEY" and free_search:
             req = False

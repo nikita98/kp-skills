@@ -2,7 +2,8 @@
 """Which API keys of kp-video are set, and which ones a stage needs. Values are never printed.
 
   python keys.py --project <dir>                     all keys: set / missing, what each is for
-  python keys.py --project <dir> --stage research    keys of one stage; exit code 2 if a required one is missing
+  python keys.py --project <dir> --stage research [--free]   keys of one stage; exit code 2 if a required one is missing
+                                                            (--free: the user chose free search - no key is required)
 
 Missing keys are connected on the page of connect.py (the user pastes them in the browser, not in the chat).
 Stages: research (ScrapeCreators, YouTube Data API), voice and avatar (HeyGen), stock (Pixabay, Pexels).
@@ -25,7 +26,8 @@ KEYS = [
     ("SCRAPECREATORS_API_KEY", ["research"], True,
      "поиск конкурентов и их роликов с просмотрами и датами", "ScrapeCreators", True),
     ("YOUTUBE_API_KEY", ["research"], False,
-     "бесплатный поиск по YouTube Shorts (без кредитов ScrapeCreators; Instagram и TikTok — только платно)",
+     "бесплатный поиск по YouTube Shorts с точными просмотрами и датами (без ключа — тоже бесплатно, "
+     "но даты примерные; Instagram и TikTok — только платно)",
      "YouTube Data API", True),
     ("HEYGEN_API_KEY", ["voice", "avatar"], True,
      "озвучка клоном голоса и аватар", "HeyGen", True),
@@ -78,6 +80,7 @@ def main() -> int:
     ap.add_argument("--stage", choices=STAGES, help="только ключи этого этапа")
     ap.add_argument("--env", help="ещё один файл .env")
     ap.add_argument("--json", action="store_true", help="вывод JSON")
+    ap.add_argument("--free", action="store_true", help="бесплатный поиск выбран: для research ключи не обязательны")
     a = ap.parse_args()
     project = Path(a.project) if a.project else None
     in_files = read_env(env_files(project, a.env))
@@ -89,8 +92,8 @@ def main() -> int:
         rows.append({"key": name, "set": bool(where), "where": where, "stages": stages,
                      "required": required, "offer": offer, "what": what, "setup_card": card})
     missing_required = [r["key"] for r in rows if r["required"] and not r["set"]]
-    # Research without ScrapeCreators is possible in the free mode (YouTube only) if the YouTube key is set.
-    if "SCRAPECREATORS_API_KEY" in missing_required and any(r["key"] == "YOUTUBE_API_KEY" and r["set"] for r in rows):
+    # Free search (YouTube only, competitors.py --free) needs no key at all: with YOUTUBE_API_KEY or through yt-dlp.
+    if a.free and "SCRAPECREATORS_API_KEY" in missing_required:
         missing_required.remove("SCRAPECREATORS_API_KEY")
     if a.json:
         print(json.dumps({"stage": a.stage, "keys": rows, "missing_required": missing_required},
@@ -106,7 +109,8 @@ def main() -> int:
             print("ключей для этого этапа нет")
         if a.stage == "research":
             print("Выбор пользователя: платный поиск (ScrapeCreators — Instagram, TikTok, YouTube, лучше) или "
-                  "бесплатный (только YouTube: competitors.py --free, нужен YOUTUBE_API_KEY) — additions.md, раздел 2")
+                  "бесплатный (только YouTube: competitors.py --free; ключ YOUTUBE_API_KEY по желанию — с ним точные "
+                  "даты) — additions.md, раздел 2. Выбран бесплатный — проверяй с --free.")
         if rows and any(r["offer"] and not r["set"] for r in rows):
             print("Подключить: python scripts/connect.py — страница, где пользователь вставляет ключи; "
                   "они сохраняются для всех проектов этого компьютера")

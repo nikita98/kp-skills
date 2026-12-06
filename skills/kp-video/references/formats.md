@@ -94,10 +94,10 @@ topics/<topic>/videos/<date>_<slug>/
   audio/                 voice.wav, tts_request.json, tts_response.json, words.json, captions.json,
                          probe.json, probe_N.wav; old/<время>/ — прежние озвучки (tts переносит, не удаляет)
   avatar/                segments.json, v1.wav, v1.mp4|webm …
-  self/                  своя запись (selfrec.py prepare): take_v1.mp4 (1080×1920, 30 к/с), take.json — исходные файлы, длительность;
+  self/                  своя запись (selfrec.py prepare; до неё tidy.py пишет <файл>_tidy.<расш> и <файл>_tidy.cuts.json рядом с исходником): take_v1.mp4 (1080×1920, 30 к/с), take.json — исходные файлы, длительность;
                          только голос (selfrec.py voice): voice.json — исходные файлы, длительность (звук — audio/voice.wav)
   storyboard/            storyboard.md, storyboard.json
-  assets/                материалы, assets.json, stock_candidates.json
+  assets/                материалы, assets.json, stock_candidates.json; sources/ — скачанные оригиналы роликов (footage.py)
   out/                   test_vN.mp4, final_vN.mp4
   qa/                    report.json, report.md, contact_sheet.png, safe_zone.png, lipsync.json (scripts/lipsync.py), shares.json (scripts/shares.py)
 ```
@@ -216,9 +216,9 @@ topics/<topic>/videos/<date>_<slug>/
 Материалы: product/ — 6 фото, 2 видео на модели
 Маркировка: нужна, текст «Реклама. ИП …, erid …» | не нужна | не ответил
 Ручная работа: да
-Подача: голос в кадре | голос за кадром | музыка
+Подача: голос в кадре | голос за кадром | музыка | другое (по желанию)
 ```
-`Ручная работа: да` — режим ручной работы (`additions.md`, раздел 1): без голоса и аватара HeyGen, без моушн-дизайна и чужих вставок; `shares.py` проверяет. `Подача` — выбор пользователя.
+`Ручная работа: да` — режим ручной работы (`additions.md`, раздел 1): что снимать, решает пользователь; скилл даёт анализ конкурентов, идеи, текст вместе и небольшой монтаж (`tidy.py`); `shares.py` долей не требует. `Подача` — по желанию, если пользователь сам её назвал.
 
 ## storyboard/storyboard.json
 ```json
@@ -241,7 +241,7 @@ topics/<topic>/videos/<date>_<slug>/
 [{"id": "a03", "file": "assets/heygen_logo.svg", "kind": "logo|photo|video|music|sfx|font",
   "source": "https://…", "license": "…", "attribution": "…", "real": true}]
 ```
-`kind` у материала из интернета (`footage.py`): `photo` — `assets/img/…`, `url` — прямая ссылка на файл; `clip` — `assets/clips/…`, `title` ролика, `from` и `to` — секунды фрагмента в оригинале. Кандидаты поиска фото — `assets/footage_candidates.json`. `source` — откуда взят материал. `license` и `attribution` заполняет `stock.py`; у остальных материалов можно не писать, лицензию агент не проверяет (`additions.md`, раздел 0). Сток пишет сюда `stock.py download`; кандидаты поиска — `assets/stock_candidates.json`. `real: false` — сгенерированное изображение, не выдавать за реальное.
+`kind` у материала из интернета (`footage.py`): `photo` — `assets/img/…`, `url` — прямая ссылка на файл, `width` и `height`; `clip` — `assets/clips/…`, `title` ролика, `from` и `to` — секунды фрагмента в оригинале, `source_file` — скачанный оригинал. Кандидаты поиска фото — `assets/footage_candidates.json`, найденные ролики — `assets/footage_videos.json`. `assets/sources/` — оригиналы роликов целиком (`index.json` — ссылка → файл), листы кадров `<id>_sheet*.jpg` и `.json` (время ячеек `cell_times`, смены планов `cuts`: `[t]` — склейка, `[t1, t2]` — наплыв); в рендер не копируются, после выдачи ролика их можно удалить с согласия пользователя. `source` — откуда взят материал. `license` и `attribution` заполняет `stock.py`; у остальных материалов можно не писать, лицензию агент не проверяет (`additions.md`, раздел 0). Сток пишет сюда `stock.py download`; кандидаты поиска — `assets/stock_candidates.json`. `real: false` — сгенерированное изображение, не выдавать за реальное.
 
 ## refs/<platform>_<id>/rhythm.json
 ```json

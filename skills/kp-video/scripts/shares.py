@@ -11,9 +11,8 @@
   product (shots of the user's product)   at least 30% when the topic is a product ad (topics/<topic>/product.md)
   clip (fragments of popular videos, footage.py clip)   10-20% when the user wants them («Вставки из роликов: да»
                         in topic.md / brief.md); otherwise only reported
-  handmade              product.md «Ручная работа: да»: no motion design and no fragments of other videos (only the
-                        product, the process and the person), no HeyGen voice or avatar; product + process (broll)
-                        at least 50%; the person in the frame - any share (own recording)
+  handmade              product.md «Ручная работа: да»: no targets at all - the user decides with their own model
+                        what to show; the shares are only reported (references/additions.md, section 1)
 
   python shares.py --folder <video folder>             table + verdict; exit 4 if a target is missed
   python shares.py --folder <video folder> --json      the same as JSON (also written to qa/shares.json)
@@ -37,7 +36,6 @@ IMAGE_MAX = 10.0
 PRODUCT_MIN = 30.0
 AVATAR_TOL = 5.0
 CLIP_RANGE = (10.0, 20.0)
-HANDMADE_SHOWN = 50.0
 
 
 def field(path: Path, name: str) -> str | None:
@@ -79,25 +77,6 @@ def targets(folder: Path) -> dict:
     return {"avatar": avatar, "avatar_source": raw or "по умолчанию 30%", "self": False, **common}
 
 
-def ai_voice(folder: Path) -> list[str]:
-    """HeyGen voice or avatar in the video folder (handmade must not have them)."""
-    out = []
-    try:
-        w = json.loads((folder / "audio" / "words.json").read_text(encoding="utf-8"))
-        # heygen.py tts writes voice_id and the TTS model; transcribe.py voice writes tts "recognized:…"
-        if w.get("voice_id") or (w.get("tts") and not str(w["tts"]).startswith("recognized")):
-            out.append("озвучка HeyGen (audio/words.json)")
-    except (OSError, ValueError):
-        pass
-    try:
-        segs = json.loads((folder / "avatar" / "segments.json").read_text(encoding="utf-8"))
-        if any(s.get("service") == "heygen" for s in segs):
-            out.append("аватар HeyGen (avatar/segments.json)")
-    except (OSError, ValueError):
-        pass
-    return out
-
-
 def main() -> int:
     try:
         sys.stdout.reconfigure(encoding="utf-8")
@@ -132,31 +111,23 @@ def main() -> int:
     who = "человек" if tg["self"] else "аватар"
     problems = []
     if tg["handmade"]:
-        # Handmade: only the product, the process and the person; the person's share is free.
-        if pct["motion"] > 0:
-            problems.append(f"моушн-дизайн {pct['motion']}% — в рекламе ручной работы только товар, процесс и человек")
-        if pct["clip"] > 0:
-            problems.append(f"вставки из чужих роликов {pct['clip']}% — в рекламе ручной работы только свои кадры")
-        if pct["product"] + pct["broll"] < HANDMADE_SHOWN and pct["avatar"] < 50:
-            problems.append(f"товар и процесс {pct['product'] + pct['broll']:.1f}% — не меньше {HANDMADE_SHOWN:g}%, "
-                            "если человек не в кадре больше половины ролика")
-        for x in ai_voice(a.folder):
-            problems.append(f"{x} — в рекламе ручной работы голос только живой (своя запись) или музыка")
+        pass  # handmade: no targets, the user decides (additions.md, section 1); the shares are only reported
     elif tg["avatar"] == 0 and pct["avatar"] > 0:
         problems.append(f"аватар {pct['avatar']}%, а в настройках «без аватара»")
     elif tg["avatar"] > 0 and abs(pct["avatar"] - tg["avatar"]) > AVATAR_TOL:
         problems.append(f"{who} в кадре {pct['avatar']}% — цель {tg['avatar']:g}% ±{AVATAR_TOL:g}")
-    if pct["image"] > IMAGE_MAX:
+    if pct["image"] > IMAGE_MAX and not tg["handmade"]:
         problems.append(f"картинки {pct['image']}% — не больше {IMAGE_MAX:g}%")
     if tg["clips_wanted"] and not tg["handmade"] and not CLIP_RANGE[0] <= pct["clip"] <= CLIP_RANGE[1]:
         problems.append(f"вставки из роликов {pct['clip']}% — по просьбе пользователя {CLIP_RANGE[0]:g}–{CLIP_RANGE[1]:g}%")
-    if tg["product_mode"] and pct["product"] < PRODUCT_MIN:
+    if tg["product_mode"] and not tg["handmade"] and pct["product"] < PRODUCT_MIN:
         problems.append(f"товар {pct['product']}% — в рекламе товара не меньше {PRODUCT_MIN:g}%")
     if unknown:
         problems.append(f"у сцен {', '.join(map(str, unknown))} нет типа shot из {'|'.join(TYPES)} (посчитаны как моушн)")
     out = {"total_s": round(total, 2), "seconds": {t: round(v, 2) for t, v in secs.items()}, "percent": pct,
            "montage_percent": montage, "targets": {"avatar": tg["avatar"], "avatar_tolerance": AVATAR_TOL,
-           "image_max": IMAGE_MAX, "product_min": PRODUCT_MIN if tg["product_mode"] else None,
+           "image_max": None if tg["handmade"] else IMAGE_MAX,
+           "product_min": PRODUCT_MIN if tg["product_mode"] and not tg["handmade"] else None,
            "clip_range": list(CLIP_RANGE) if tg["clips_wanted"] and not tg["handmade"] else None},
            "avatar_source": tg["avatar_source"], "product_mode": tg["product_mode"], "handmade": tg["handmade"],
            "self_recording": tg["self"],
@@ -175,8 +146,7 @@ def main() -> int:
                 print(f"  {name:<19} {secs[t]:6.1f} с  {pct[t]:5.1f}%")
         print(f"  монтаж всего        {total - secs['avatar']:6.1f} с  {montage:5.1f}%")
         if tg["handmade"]:
-            print(f"Цель: без моушн-дизайна и чужих вставок, без голоса и аватара HeyGen; товар и процесс ≥ "
-                  f"{HANDMADE_SHOWN:g}% (если человек в кадре меньше половины), товар ≥ {PRODUCT_MIN:g}%, картинки ≤ {IMAGE_MAX:g}%")
+            print("Целей нет: что показывать, решает пользователь (ручная работа) — доли только для отчёта")
         else:
             print(f"Цель: {who} {tg['avatar']:g}% ({tg['avatar_source']}), картинки ≤ {IMAGE_MAX:g}%"
                   + (f", товар ≥ {PRODUCT_MIN:g}%" if tg["product_mode"] else "")

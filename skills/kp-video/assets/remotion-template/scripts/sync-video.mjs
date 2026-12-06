@@ -83,11 +83,14 @@ const copy = (src, dst) => {
   copied++;
 };
 
+// assets/sources/ holds whole downloaded videos (scripts/footage.py) - only the cut clips go to the render
+const SKIP_DIRS = new Set(['sources']);
 const copyDir = (src, dst) => {
   if (!fs.existsSync(src)) return;
   for (const e of fs.readdirSync(src, {withFileTypes: true})) {
     const s = path.join(src, e.name);
     const d = path.join(dst, e.name);
+    if (e.isDirectory() && SKIP_DIRS.has(e.name)) continue;
     if (e.isDirectory()) copyDir(s, d);
     else if (e.isFile()) copy(s, d);
   }
