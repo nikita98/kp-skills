@@ -4,7 +4,8 @@ Instagram Reels (Instagram API with Instagram Login), TikTok (Content Posting AP
 without --go the script only shows what will go where (references/additions.md, section 13).
 
   python publish.py status                                what is connected: accounts, tokens, what is missing
-  python publish.py login youtube|tiktok                  sign in in the browser (official OAuth), tokens are saved
+  python publish.py login youtube|tiktok|instagram        sign in in the browser (official OAuth), tokens are saved;
+                                                          instagram - only through the owner's server
   python publish.py telegram-chat [--set @channel|-100…]  find the channel where the bot is an admin, save it
   python publish.py post --folder <video folder>          preview: files, texts, accounts, checks; nothing is posted
   python publish.py post --folder <video folder> --go     publish (only after the user's «да»)
@@ -12,7 +13,8 @@ without --go the script only shows what will go where (references/additions.md, 
   python publish.py check --folder <video folder>         update statuses of posts still processing (TikTok, YouTube)
 
 Input: <video folder>/publish/post.json (references/formats.md); log: publish/log.json (one line per post; a file
-already posted to a platform is skipped without --again). Keys: TELEGRAM_BOT_TOKEN, INSTAGRAM_ACCESS_TOKEN,
+already posted to a platform is skipped without --again). With the owner's server of shared apps (DEFAULT_BROKER or
+KP_PUBLISH_BROKER, server/publish-broker/ in the project repository) users only sign in; otherwise keys: TELEGRAM_BOT_TOKEN, INSTAGRAM_ACCESS_TOKEN,
 YOUTUBE_CLIENT_ID + YOUTUBE_CLIENT_SECRET, TIKTOK_CLIENT_KEY + TIKTOK_CLIENT_SECRET - the page of connect.py
 (~/.kp-video/keys.env). Sign-in tokens and the Telegram channel: ~/.kp-video/publish.json. Keys and tokens are
 never printed.
@@ -61,6 +63,12 @@ YT_SCOPES = "https://www.googleapis.com/auth/youtube.upload https://www.googleap
 TT_SCOPES = "user.info.basic,video.upload,video.publish"
 TT_PORT = 8772                       # TikTok needs the redirect registered: http://127.0.0.1:*/callback/ (setup.md)
 TT_DECLARATION = "Публикуя, вы соглашаетесь с Music Usage Confirmation TikTok"
+# Server of the owner's shared apps (decision 79, server/publish-broker/): users only sign in. Empty until deployed;
+# KP_PUBLISH_BROKER overrides. A user's own app keys (connect.py) win over the server for that platform.
+DEFAULT_BROKER = ""
+OWN_KEYS = {"youtube": ("YOUTUBE_CLIENT_ID", "YOUTUBE_CLIENT_SECRET"), "tiktok": ("TIKTOK_CLIENT_KEY", "TIKTOK_CLIENT_SECRET"),
+            "instagram": ("INSTAGRAM_ACCESS_TOKEN",)}
+BROKER_NAME = {"youtube": "google", "tiktok": "tiktok", "instagram": "instagram"}
 
 
 class Fail(Exception):
@@ -200,6 +208,57 @@ def browser_login(auth_url_for, port: int = 0, path: str = "/", wait_s: int = 60
     srv.shutdown()
     got["redirect_uri"] = redirect
     return got
+
+
+# ---------- server of shared apps ----------
+def broker() -> str:
+    return (os.environ.get("KP_PUBLISH_BROKER") or DEFAULT_BROKER).strip().rstrip("/")
+
+
+def own_keys(platform: str) -> bool:
+    return all(key(k) for k in OWN_KEYS[platform])
+
+
+def via_broker(platform: str) -> bool:
+    """Sign-in through the owner's server: it is set and the user has no own app keys for this platform."""
+    return bool(broker()) and not own_keys(platform)
+
+
+def broker_call(path: str, body: dict) -> dict:
+    code, d, _ = http("POST", f"{broker()}{path}", {"Content-Type": "application/json"}, jbody(body))
+    if code == 0:
+        raise Fail(f"нет связи с сервером публикации ({d})")
+    if code != 200 or not isinstance(d, dict) or "access_token" not in d:
+        msg = d.get("provider") or d.get("message") or d.get("error") if isinstance(d, dict) else d
+        raise Fail(f"сервер публикации: {hide(str(msg))[:300]} ({code})", 2 if code == 400 else 1)
+    return d
+
+
+def broker_login(platform: str) -> dict:
+    """Sign-in through the server: browser -> platform -> server -> 127.0.0.1; the code is exchanged by the server
+    only together with the verifier that stays here (the same idea as PKCE)."""
+    verifier = secrets.token_urlsafe(48)
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+    s = secrets.token_urlsafe(12)
+    name = BROKER_NAME[platform]
+
+    def url(redirect: str) -> str:
+        port = urllib.parse.urlsplit(redirect).port
+        return f"{broker()}/oauth/{name}/start?" + urllib.parse.urlencode({"port": port, "c": challenge, "s": s})
+    got = browser_login(url, path="/callback/")
+    if got.get("s") != s or "code" not in got:
+        raise Fail(f"вход не выполнен: {got.get('error_description') or got.get('error') or 'нет кода'}", 2)
+    return broker_call(f"/token/{name}", {"code": got["code"], "state": got.get("state"), "verifier": verifier})
+
+
+def broker_status() -> str:
+    if not broker():
+        return ""
+    code, d, _ = http("GET", f"{broker()}/", timeout=15)
+    if code != 200 or not isinstance(d, dict):
+        return f"сервер публикации {broker()} не отвечает ({code})"
+    return f"сервер публикации {broker()}: {', '.join(d.get('platforms') or []) or 'площадки не настроены'}" \
+           + ("; хостинг видео для Instagram" if d.get("media") else "")
 
 
 # ---------- video ----------
@@ -398,6 +457,16 @@ def yt_token() -> str:
         raise Fail("YouTube не подключён — publish.py login youtube", 2)
     if s.get("access_token") and s.get("expires_at", 0) > time.time() + 120:
         return s["access_token"]
+    if s.get("via") == "broker":
+        try:
+            d = broker_call("/refresh/google", {"refresh_token": s["refresh_token"]})
+        except Fail as e:
+            raise Fail(f"вход в YouTube не обновился — publish.py login youtube ({e})", 2) from e
+        st = load_settings()
+        st.setdefault("youtube", {}).update(access_token=d["access_token"],
+                                            expires_at=time.time() + int(d.get("expires_in", 3600)))
+        save_settings(st)
+        return d["access_token"]
     code, d, _ = http("POST", f"{base('goauth')}/token", {"Content-Type": "application/x-www-form-urlencoded"}, form({
         "client_id": key("YOUTUBE_CLIENT_ID"), "client_secret": key("YOUTUBE_CLIENT_SECRET"),
         "refresh_token": s["refresh_token"], "grant_type": "refresh_token"}))
@@ -412,7 +481,26 @@ def yt_token() -> str:
     return d["access_token"]
 
 
+def save_youtube(d: dict, via: str) -> None:
+    s = load_settings()
+    s["youtube"] = {"refresh_token": d["refresh_token"], "access_token": d["access_token"],
+                    "expires_at": time.time() + int(d.get("expires_in", 3600)), "since": now(), "via": via}
+    save_settings(s)
+    ch = yt_channel()
+    s = load_settings()
+    s["youtube"]["channel"] = ch
+    save_settings(s)
+    print(f"YouTube подключён: канал «{ch}»")
+
+
 def cmd_login_youtube() -> int:
+    if via_broker("youtube"):
+        d = broker_login("youtube")
+        if not d.get("refresh_token"):
+            raise Fail("Google не выдал постоянный вход — удалите доступ приложения на "
+                       "https://myaccount.google.com/permissions и войдите снова", 2)
+        save_youtube(d, "broker")
+        return 0
     cid, secret = key("YOUTUBE_CLIENT_ID"), key("YOUTUBE_CLIENT_SECRET")
     if not cid or not secret:
         print("Нет YOUTUBE_CLIENT_ID и YOUTUBE_CLIENT_SECRET — создайте клиент OAuth «Desktop app» в Google Cloud и "
@@ -433,15 +521,7 @@ def cmd_login_youtube() -> int:
     if code != 200 or not isinstance(d, dict) or not d.get("refresh_token"):
         print(f"YouTube не выдал токен ({code}): {err_text(d)}", file=sys.stderr)
         return 1
-    s = load_settings()
-    s["youtube"] = {"refresh_token": d["refresh_token"], "access_token": d["access_token"],
-                    "expires_at": time.time() + int(d.get("expires_in", 3600)), "since": now()}
-    save_settings(s)
-    ch = yt_channel()
-    s = load_settings()
-    s["youtube"]["channel"] = ch
-    save_settings(s)
-    print(f"YouTube подключён: канал «{ch}»")
+    save_youtube(d, "own")
     return 0
 
 
@@ -456,7 +536,7 @@ def yt_channel() -> str:
 
 
 def yt_ready() -> tuple[str, str | None]:
-    if not (key("YOUTUBE_CLIENT_ID") and key("YOUTUBE_CLIENT_SECRET")):
+    if not via_broker("youtube") and not own_keys("youtube"):
         return "", "нет YOUTUBE_CLIENT_ID / YOUTUBE_CLIENT_SECRET (setup.md, «Публикация: YouTube»)"
     s = load_settings().get("youtube") or {}
     if not s.get("refresh_token"):
@@ -531,10 +611,20 @@ def check_youtube(entry: dict) -> dict:
 
 
 # ---------- Instagram ----------
+def ig_token() -> str:
+    """Own token from the connect page, else the one from sign-in through the server."""
+    return key("INSTAGRAM_ACCESS_TOKEN") or (load_settings().get("instagram") or {}).get("access_token", "")
+
+
+def ig_not_connected() -> str:
+    return ("Instagram не подключён — publish.py login instagram" if via_broker("instagram") else
+            "нет INSTAGRAM_ACCESS_TOKEN (setup.md, «Публикация: Instagram»)")
+
+
 def ig(method: str, path: str, params: dict | None = None) -> dict:
-    token = key("INSTAGRAM_ACCESS_TOKEN")
+    token = ig_token()
     if not token:
-        raise Fail("нет INSTAGRAM_ACCESS_TOKEN (setup.md, «Публикация: Instagram»)", 2)
+        raise Fail(ig_not_connected(), 2)
     p = {**(params or {}), "access_token": token}
     url = f"{base('ig')}/{path}"
     if method == "GET":
@@ -544,8 +634,9 @@ def ig(method: str, path: str, params: dict | None = None) -> dict:
     if code != 200 or not isinstance(d, dict):
         e = d.get("error", {}) if isinstance(d, dict) else {}
         if code in (400, 401) and isinstance(e, dict) and e.get("code") == 190:
-            raise Fail("Instagram: токен истёк или отозван — сгенерируйте новый в кабинете Meta и вставьте на "
-                       "странице connect.py (setup.md, «Публикация: Instagram»)", 2)
+            raise Fail("Instagram: вход истёк или отозван — " + ("publish.py login instagram" if not key(
+                "INSTAGRAM_ACCESS_TOKEN") else "сгенерируйте новый токен в кабинете Meta и вставьте на странице "
+                "connect.py (setup.md, «Публикация: Instagram»)"), 2)
         raise Fail(f"Instagram {path.split('/')[-1] or path} ({code}): {err_text(d)}")
     return d
 
@@ -557,18 +648,36 @@ def ig_refresh() -> None:
     if time.time() - last < 7 * 86400:
         return
     code, d, _ = http("GET", f"{base('ig')}/refresh_access_token?" + urllib.parse.urlencode(
-        {"grant_type": "ig_refresh_token", "access_token": key("INSTAGRAM_ACCESS_TOKEN")}))
+        {"grant_type": "ig_refresh_token", "access_token": ig_token()}))
     if code == 200 and isinstance(d, dict) and d.get("access_token"):
-        from connect import save_key  # same keys file as the connect page
-        save_key("INSTAGRAM_ACCESS_TOKEN", d["access_token"])
-        os.environ["INSTAGRAM_ACCESS_TOKEN"] = d["access_token"]
+        if key("INSTAGRAM_ACCESS_TOKEN"):
+            from connect import save_key  # same keys file as the connect page
+            save_key("INSTAGRAM_ACCESS_TOKEN", d["access_token"])
+            os.environ["INSTAGRAM_ACCESS_TOKEN"] = d["access_token"]
+        else:
+            s.setdefault("instagram", {})["access_token"] = d["access_token"]
         s.setdefault("instagram", {})["refreshed"] = time.time()
         save_settings(s)
 
 
+def cmd_login_instagram() -> int:
+    if not via_broker("instagram"):
+        print("Вход в Instagram — через сервер публикации, а он не задан (KP_PUBLISH_BROKER). Без него: токен из "
+              "кабинета Meta на странице connect.py (setup.md, «Публикация: Instagram»)", file=sys.stderr)
+        return 2
+    d = broker_login("instagram")
+    s = load_settings()
+    s["instagram"] = {"access_token": d["access_token"], "user_id": d.get("user_id"), "refreshed": time.time(),
+                      "expires_at": time.time() + int(d.get("expires_in", 5184000)), "since": now(), "via": "broker"}
+    save_settings(s)
+    me = ig("GET", "me", {"fields": "user_id,username,account_type"})
+    print(f"Instagram подключён: @{me.get('username')}")
+    return 0
+
+
 def ig_ready() -> tuple[str, str | None]:
-    if not key("INSTAGRAM_ACCESS_TOKEN"):
-        return "", "нет INSTAGRAM_ACCESS_TOKEN (setup.md, «Публикация: Instagram»)"
+    if not ig_token():
+        return "", ig_not_connected()
     try:
         me = ig("GET", "me", {"fields": "user_id,username,account_type"})
     except Fail as e:
@@ -578,11 +687,42 @@ def ig_ready() -> tuple[str, str | None]:
     return f"@{me.get('username')}", None
 
 
+def media_upload(src: Path, size: int) -> dict:
+    """A slot on the server for an hour: Instagram fetches the video from there (it takes no file upload)."""
+    code, d, _ = http("POST", f"{broker()}/media", {"Content-Type": "application/json", "X-IG-Token": ig_token()},
+                      jbody({"size": size}))
+    if code != 200 or not isinstance(d, dict) or not d.get("upload"):
+        raise Fail(f"сервер публикации не дал место для видео ({code}): "
+                   f"{d.get('message') if isinstance(d, dict) else d}")
+    with src.open("rb") as f:
+        c2, r, _ = http("PUT", d["upload"], {"Content-Type": "video/mp4"}, f, timeout=1800, length=size)
+    if c2 != 200:
+        raise Fail(f"видео не загрузилось на сервер публикации ({c2}): {err_text(r)}")
+    return d
+
+
+def media_delete(slot: dict | None) -> None:
+    if slot:
+        http("DELETE", slot["delete"], timeout=30)
+
+
 def post_instagram(folder: Path, src: Path, info: dict, cfg: dict) -> dict:
     url = (cfg.get("video_url") or "").strip()
+    slot = None
     if not url:
-        raise Fail("Instagram берёт ролик только по публичной ссылке, а её нет (instagram.video_url в post.json) — "
-                   "см. additions.md, раздел 13, «Instagram: ссылка на файл»", 2)
+        if not broker():
+            raise Fail("Instagram берёт ролик только по публичной ссылке, а её нет (instagram.video_url в post.json) — "
+                       "см. additions.md, раздел 13, «Instagram: ссылка на файл»", 2)
+        ig_refresh()
+        slot = media_upload(src, info["size"])
+        url = slot["url"]
+    try:
+        return ig_publish(url, cfg)
+    finally:
+        media_delete(slot)
+
+
+def ig_publish(url: str, cfg: dict) -> dict:
     ig_refresh()
     me = ig("GET", "me", {"fields": "user_id,username"})
     uid = me.get("user_id") or me.get("id")
@@ -624,6 +764,13 @@ def tt_token() -> str:
         return s["access_token"]
     if s.get("refresh_expires_at", 0) and s["refresh_expires_at"] < time.time():
         raise Fail("вход в TikTok истёк (180 дней) — publish.py login tiktok", 2)
+    if s.get("via") == "broker":
+        try:
+            d = broker_call("/refresh/tiktok", {"refresh_token": s["refresh_token"]})
+        except Fail as e:
+            raise Fail(f"вход в TikTok не обновился — publish.py login tiktok ({e})", 2) from e
+        tt_store(d)
+        return d["access_token"]
     code, d, _ = http("POST", f"{base('tt')}/v2/oauth/token/", {"Content-Type": "application/x-www-form-urlencoded"}, form({
         "client_key": key("TIKTOK_CLIENT_KEY"), "client_secret": key("TIKTOK_CLIENT_SECRET"),
         "grant_type": "refresh_token", "refresh_token": s["refresh_token"]}))
@@ -633,9 +780,11 @@ def tt_token() -> str:
     return d["access_token"]
 
 
-def tt_store(d: dict) -> None:
+def tt_store(d: dict, via: str | None = None) -> None:
     s = load_settings()
     t = s.setdefault("tiktok", {})
+    if via:
+        t["via"] = via
     t.update(access_token=d["access_token"], refresh_token=d.get("refresh_token", t.get("refresh_token")),
              expires_at=time.time() + int(d.get("expires_in", 7200)), open_id=d.get("open_id", t.get("open_id")),
              scope=d.get("scope", t.get("scope")))
@@ -645,6 +794,14 @@ def tt_store(d: dict) -> None:
 
 
 def cmd_login_tiktok(port: int) -> int:
+    if via_broker("tiktok"):
+        s = load_settings()
+        s.pop("tiktok", None)
+        save_settings(s)
+        d = broker_login("tiktok")
+        tt_store(d, "broker")
+        print(f"TikTok подключён: @{tt_creator().get('creator_username')}; разрешения: {d.get('scope')}")
+        return 0
     ck, secret = key("TIKTOK_CLIENT_KEY"), key("TIKTOK_CLIENT_SECRET")
     if not ck or not secret:
         print("Нет TIKTOK_CLIENT_KEY и TIKTOK_CLIENT_SECRET — создайте приложение в TikTok for Developers и вставьте "
@@ -665,7 +822,7 @@ def cmd_login_tiktok(port: int) -> int:
     if code != 200 or not isinstance(d, dict) or "access_token" not in d:
         print(f"TikTok не выдал токен ({code}): {err_text(d)}", file=sys.stderr)
         return 1
-    tt_store(d)
+    tt_store(d, "own")
     info = tt_creator()
     print(f"TikTok подключён: @{info.get('creator_username')}; разрешения: {d.get('scope')}")
     return 0
@@ -693,7 +850,7 @@ def tt_creator() -> dict:
 
 
 def tt_ready(cfg: dict | None = None) -> tuple[str, str | None]:
-    if not (key("TIKTOK_CLIENT_KEY") and key("TIKTOK_CLIENT_SECRET")):
+    if not via_broker("tiktok") and not own_keys("tiktok"):
         return "", "нет TIKTOK_CLIENT_KEY / TIKTOK_CLIENT_SECRET (setup.md, «Публикация: TikTok»)"
     if not (load_settings().get("tiktok") or {}).get("refresh_token"):
         return "", "не выполнен вход: publish.py login tiktok"
@@ -801,8 +958,10 @@ def fit(platform: str, info: dict, cfg: dict) -> list[str]:
             p.append(f"звук {info['acodec']} — нужен AAC")
         if info.get("fps") and not 23 <= info["fps"] <= 60:
             p.append(f"{info['fps']} кадр/с — нужно 23–60")
-        if not cfg.get("video_url"):
+        if not cfg.get("video_url") and not broker():
             p.append("нет публичной ссылки на файл (instagram.video_url) — additions.md, раздел 13")
+        if not cfg.get("video_url") and broker() and info["size"] > 95 * 1024 * 1024:
+            p.append("для сервера публикации файл больше 95 МБ — сожмите ролик или дайте instagram.video_url")
     if platform == "youtube" and not (cfg.get("title") or "").strip():
         p.append("нет youtube.title")
     if platform == "tiktok":
@@ -960,6 +1119,8 @@ def cmd_check(a) -> int:
 
 def cmd_status(_a) -> int:
     print(f"Публикация (ключи — страница connect.py; входы — {settings_path()}):")
+    if broker():
+        print(f"  {broker_status()}")
     missing = 0
     for p in PLATFORMS:
         acct, problem = READY[p]({})
@@ -979,7 +1140,7 @@ def main() -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("status", help="что подключено")
     lg = sub.add_parser("login", help="вход в YouTube или TikTok через браузер")
-    lg.add_argument("platform", choices=["youtube", "tiktok"])
+    lg.add_argument("platform", choices=["youtube", "tiktok", "instagram"])
     lg.add_argument("--port", type=int, default=TT_PORT, help="порт для TikTok (как в настройках приложения)")
     tc = sub.add_parser("telegram-chat", help="найти и сохранить канал")
     tc.add_argument("--set", help="@имя_канала или числовой id")
@@ -995,7 +1156,8 @@ def main() -> int:
         if a.cmd == "status":
             return cmd_status(a)
         if a.cmd == "login":
-            return cmd_login_youtube() if a.platform == "youtube" else cmd_login_tiktok(a.port)
+            return {"youtube": cmd_login_youtube, "instagram": cmd_login_instagram}.get(
+                a.platform, lambda: cmd_login_tiktok(a.port))()
         if a.cmd == "telegram-chat":
             return cmd_telegram_chat(a)
         if a.cmd == "post":

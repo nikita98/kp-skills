@@ -4,7 +4,7 @@ description: "Экспертные короткие вертикальные р�
 license: Proprietary
 compatibility: ИИ-агент с доступом к файлам и командной строке (Claude Code, Codex, OpenCode и др.), Python 3.10+, Node 20+, ffmpeg, mediapipe (проверка губ); аккаунт HeyGen с клоном голоса и аватаром (не нужен, если человек снимает себя сам); ключ ScrapeCreators для исследования (без него — бесплатный поиск только по YouTube). для публикации — бот Telegram, приложения Meta, Google и TikTok for Developers (бесплатно, по желанию). Ключи вставляются на странице scripts/connect.py; ссылки на установку и ключи — references/setup.md.
 metadata:
-  version: "3.13"
+  version: "3.14"
   based_on: REELS_MOTION_STUDIO_V1 (эталон)
 ---
 # REELS_MOTION_STUDIO — kp-video
