@@ -38,7 +38,8 @@ SERVICES = [
     ("YOUTUBE_API_KEY", "YouTube Data API", False, True),
     ("PEXELS_API_KEY", "Pexels", False, False),  # new keys are not issued (setup.md)
     # publishing (publish.py, additions.md section 13); sign-in tokens are kept by publish.py, not here
-    ("TELEGRAM_BOT_TOKEN", "Telegram — бот", False, True),
+    ("BUFFER_API_KEY", "Buffer — Reels, Shorts, TikTok", False, True),
+    ("TELEGRAM_BOT_TOKEN", "Telegram — бот (позже, по запросу)", False, False),
     ("INSTAGRAM_ACCESS_TOKEN", "Instagram — токен", False, True),
     ("YOUTUBE_CLIENT_ID", "YouTube — ID клиента", False, True),
     ("YOUTUBE_CLIENT_SECRET", "YouTube — секрет клиента", False, True),
@@ -83,7 +84,22 @@ def check(name: str, value: str) -> tuple[bool, str]:
     """Free request that proves the key works. Returns (ok, message for the user); the key is never in the message."""
     if not value:
         return False, "ключа нет"
-    if name == "HEYGEN_API_KEY":
+    if name == "BUFFER_API_KEY":
+        req = urllib.request.Request("https://api.buffer.com",
+            data=json.dumps({"query": "query { account { organizations { id } } }"}).encode(),
+            headers={"User-Agent": UA, "Content-Type": "application/json", "Authorization": f"Bearer {value}"})
+        try:
+            with urllib.request.urlopen(req, timeout=20) as r:
+                code, d = r.status, json.loads(r.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            code, d = e.code, ""
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+            return False, "нет связи с Buffer или неверный формат ответа"
+        if code == 200 and isinstance(d, dict):
+            if not d.get("errors") and isinstance((d.get("data") or {}).get("account"), dict):
+                return True, "ключ Buffer работает; права загрузки проверяются при публикации"
+            return False, "Buffer не подтвердил доступ к аккаунту: проверьте права ключа"
+    elif name == "HEYGEN_API_KEY":
         code, d = get_json("https://api.heygen.com/v3/models/audio/voices?type=private&limit=100", {"x-api-key": value})
         if code == 200 and isinstance(d, dict):
             n = len(d.get("data") or [])

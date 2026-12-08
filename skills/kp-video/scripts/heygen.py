@@ -73,7 +73,7 @@ def request(method: str, path: str, body: dict | None = None, raw: bytes | None 
             err = json.loads(txt).get("error", {})
             if e.code == 402 or err.get("code") == "insufficient_credit":
                 die("HeyGen: нет кредитов API (insufficient_credit). Кредиты API покупаются отдельно от подписки "
-                    "HeyGen на https://app.heygen.com/developers/api; бесплатных нет. Подробно — references/setup.md. "
+                    "HeyGen на https://app.heygen.com/developers/api. Подробно — references/setup.md. "
                     f"request_id={err.get('request_id')}")
             die(f"HeyGen {e.code} {err.get('code')}: {err.get('message')} (param={err.get('param')}, request_id={err.get('request_id')})")
         except json.JSONDecodeError:

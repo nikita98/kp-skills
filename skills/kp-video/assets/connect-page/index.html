@@ -93,6 +93,22 @@
     <h2 style="margin:30px 0 4px">Публикация в соцсети</h2>
     <p class="lead">По желанию. Агент выкладывает готовый ролик сам — только после вашего «да». Подключайте только те площадки, куда публикуете. Агент проведёт по шагам; подробно — в инструкции скилла (setup.md, «Публикация»). Если агент сказал, что YouTube, Instagram и TikTok подключаются через сервер публикации, их поля здесь не нужны — достаточно войти в аккаунт.</p>
 
+    <div class="card" data-key="BUFFER_API_KEY">
+      <div class="head"><h2>Buffer — Reels, Shorts, TikTok</h2><span class="tag">Free</span><span class="status none">…</span></div>
+      <div class="why">Один ключ для трёх площадок. Свои приложения Google, Meta и TikTok создавать не нужно.</div>
+      <ol>
+        <li>Зарегистрируйтесь на <a href="https://buffer.com" target="_blank" rel="noopener">buffer.com</a>, выберите Free.</li>
+        <li>Подключите свои каналы Instagram, YouTube и TikTok в Buffer. Instagram: Business, Creator или Personal; для автоматической публикации достаточно профессионального Creator. TikTok: Business или Personal; автоматический выход с Personal ещё нужно проверить на живом аккаунте.</li>
+        <li>Instagram: профиль → меню → «Настройки и действия» → «Тип аккаунта и инструменты» → «Переключиться на профессиональный аккаунт» → «Автор». Точный путь и названия — проверить в текущем приложении.</li>
+        <li>Settings → API → Create API key: разрешите чтение аккаунта, каналов, постов и ресурсов, создание постов и загрузку ресурсов (assets:write и assets:read). Скопируйте ключ сюда.</li>
+      </ol>
+      <p class="cost">Бесплатный план: один API-ключ. Личный Instagram получает напоминание в приложении Buffer; завершить публикацию нужно вручную. Работа на живых аккаунтах пока не проверена.</p>
+      <div class="row"><a class="btn ghost" href="https://publish.buffer.com/settings/api" target="_blank" rel="noopener">Получить ключ Buffer</a><input type="password" placeholder="Вставьте ключ" autocomplete="off"><button>Сохранить</button></div>
+      <div class="msg"></div>
+    </div>
+
+    <details><summary>Позже</summary>
+    <p>Telegram — только по прямому запросу владельца.</p>
     <div class="card" data-key="TELEGRAM_BOT_TOKEN">
       <div class="head"><h2>Telegram</h2><span class="tag">канал</span><span class="status none">…</span></div>
       <div class="why">Бот публикует ролик в ваш канал. Около 3 минут.</div>
@@ -105,6 +121,8 @@
       <div class="row"><a class="btn ghost" href="https://t.me/BotFather" target="_blank" rel="noopener">Открыть BotFather</a><input type="password" placeholder="Вставьте токен бота" autocomplete="off"><button>Сохранить</button></div>
       <div class="msg"></div>
     </div>
+
+    </details>
 
     <div class="card" data-key="INSTAGRAM_ACCESS_TOKEN">
       <div class="head"><h2>Instagram Reels</h2><span class="tag">профессиональный аккаунт</span><span class="status none">…</span></div>

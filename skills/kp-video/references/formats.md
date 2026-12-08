@@ -277,7 +277,6 @@ topics/<topic>/videos/<date>_<slug>/
 ```json
 {
  "file": "out/final_v2.mp4",
- "telegram": {"caption": "Серьги за 3 шага — как я их делаю\n#ручнаяработа"},
  "youtube": {"title": "Серьги за 3 шага #shorts", "description": "…", "tags": ["серьги", "ручная работа"],
              "privacy": "public", "made_for_kids": false, "publish_at": null},
  "instagram": {"caption": "…", "share_to_feed": true, "thumb_offset_ms": 1500, "video_url": null},
@@ -289,6 +288,12 @@ topics/<topic>/videos/<date>_<slug>/
 - `youtube.privacy`: `public` | `unlisted` | `private`; `publish_at` — время выхода в ISO 8601 (ролик приватный до него).
 - `tiktok.mode`: `inbox` (в черновики приложения, по умолчанию) | `direct` (сразу; тогда обязателен `privacy`, его выбирает пользователь: `PUBLIC_TO_EVERYONE`, `MUTUAL_FOLLOW_FRIENDS`, `FOLLOWER_OF_CREATOR`, `SELF_ONLY`; ещё `disable_comment`, `disable_duet`, `disable_stitch`, `brand_content`, `brand_organic`).
 - `instagram.video_url` — публичная ссылка на этот же файл (раздел 13, «Instagram: ссылка на файл»).
+
+Маршрут для `youtube`, `instagram`, `tiktok`: `via: "buffer" | "direct"` внутри объекта площадки. Без поля используется Buffer при наличии `BUFFER_API_KEY`, иначе прежний маршрут. `telegram` добавляется только по прямому запросу владельца, через Bot API: `"telegram": {"caption": "Подпись"}`. `buffer_channel_id` — ID канала из `publish.py status`; укажи явно, если доступно несколько каналов одной площадки. Например:
+```json
+{"file": "out/final_v2.mp4", "youtube": {"via": "buffer", "buffer_channel_id": "CHANNEL_ID", "title": "Название", "description": "Описание", "category": "22"}, "instagram": {"via": "buffer", "caption": "Подпись", "share_to_feed": true, "thumb_offset_ms": 1500}}
+```
+Buffer: MP4 загружается один раз, посты создаются отдельно с `shareNow`. Для YouTube `category` — строка с ID категории (по умолчанию `22`); тип — `short`; `privacy` и `made_for_kids` также поддерживаются. `thumb_offset_ms` (или `thumbnail_offset`) — кадр обложки в миллисекундах для Buffer. Для личного Instagram используется уведомление вместо автоматического выхода. `publish_at` в маршруте Buffer отклоняется: этот маршрут публикует сразу. `tiktok.mode` и публичная `instagram.video_url` предназначены для прямого маршрута. `--go` обязателен и для Buffer. Проверено 08.12.2026 на аккаунтах владельца: YouTube (`privacy: "private"` соблюдена), Instagram Reels (бизнес-аккаунт), TikTok (публично сразу). `check` записывает публичную ссылку поста в `url` (поле `externalLink` Buffer). Личный Instagram и macOS не проверены.
 
 ## publish/log.json
 Пишет `publish.py`: список записей, по одной на публикацию.

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Publishing a finished video through the official APIs: Telegram (Bot API), YouTube Shorts (YouTube Data API),
-Instagram Reels (Instagram API with Instagram Login), TikTok (Content Posting API). The user's «да» comes first:
+Instagram Reels (Instagram API with Instagram Login), TikTok (Content Posting API), or Buffer (BUFFER_API_KEY). The user's «да» comes first:
 without --go the script only shows what will go where (references/additions.md, section 13).
 
-  python publish.py status                                what is connected: accounts, tokens, what is missing
+  python publish.py status [--folder <video folder>]      Buffer channels; explicit direct routes from post.json
   python publish.py login youtube|tiktok|instagram        sign in in the browser (official OAuth), tokens are saved;
                                                           instagram - only through the owner's server
   python publish.py telegram-chat [--set @channel|-100…]  find the channel where the bot is an admin, save it
@@ -51,6 +51,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from shared import kp_home, load_keys  # noqa: E402
 
 PLATFORMS = ["telegram", "youtube", "instagram", "tiktok"]
+DEFAULT_PLATFORMS = ["youtube", "instagram", "tiktok"]
 TITLES = {"telegram": "Telegram", "youtube": "YouTube Shorts", "instagram": "Instagram Reels", "tiktok": "TikTok"}
 UA = "kp-video-publish/1.0"
 REAL = {"tg": "https://api.telegram.org", "yt": "https://www.googleapis.com", "goauth": "https://oauth2.googleapis.com",
@@ -116,7 +117,7 @@ def save_settings(s: dict) -> None:
 
 def hide(text: str) -> str:
     """Strip anything that looks like a key or token from a message before printing it."""
-    for name in ("TELEGRAM_BOT_TOKEN", "INSTAGRAM_ACCESS_TOKEN", "YOUTUBE_CLIENT_SECRET", "TIKTOK_CLIENT_SECRET"):
+    for name in ("BUFFER_API_KEY", "TELEGRAM_BOT_TOKEN", "INSTAGRAM_ACCESS_TOKEN", "YOUTUBE_CLIENT_SECRET", "TIKTOK_CLIENT_SECRET"):
         v = key(name)
         if v:
             text = text.replace(v, "***")
@@ -1005,6 +1006,26 @@ def write_log(folder: Path, log: list[dict]) -> None:
     (folder / "publish" / "log.json").write_text(json.dumps(log, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
 
 
+def route(platform: str, cfg: dict) -> str:
+    via = cfg.get("via", "buffer" if platform != "telegram" and key("BUFFER_API_KEY") else "direct")
+    if via not in ("buffer", "direct") or (platform == "telegram" and via != "direct"):
+        raise Fail(f"{platform}.via: допустимы buffer или direct; Telegram — только direct", 2)
+    return via
+
+
+def buffer_client():
+    from buffer_api import BufferClient
+    return BufferClient(key("BUFFER_API_KEY"))
+
+
+def buffer_channel(channels: list, platform: str, cfg: dict) -> dict:
+    matches = [c for c in channels if c.get("service") == platform and
+               (not cfg.get("buffer_channel_id") or c["id"] == cfg["buffer_channel_id"])]
+    if len(matches) != 1:
+        raise Fail(f"Buffer {platform}: найдено каналов {len(matches)}; выберите buffer_channel_id из status", 2)
+    return matches[0]
+
+
 def cmd_post(a) -> int:
     folder = a.folder.resolve()
     pj = folder / "publish" / "post.json"
@@ -1017,12 +1038,12 @@ def cmd_post(a) -> int:
     if not src or not src.is_file():
         print(f"ОШИБКА: нет файла ролика {post.get('file')!r} (поле file в post.json, путь от папки ролика)", file=sys.stderr)
         return 1
-    want = [p.strip() for p in a.to.split(",")] if a.to else [p for p in PLATFORMS if p in post]
+    want = [p.strip() for p in a.to.split(",")] if a.to else [p for p in DEFAULT_PLATFORMS if p in post]
     bad = [p for p in want if p not in PLATFORMS]
     if bad or not want:
         print(f"ОШИБКА: площадки {bad or 'не указаны'} — есть {', '.join(PLATFORMS)}", file=sys.stderr)
         return 1
-    up = upload_file(folder, src)
+    up = upload_file(folder, src) if a.go else src
     info = probe(up)
     digest = sha256(src)
     log = read_log(folder)
@@ -1033,6 +1054,15 @@ def cmd_post(a) -> int:
           + (f", {info.get('width')}×{info.get('height')}, {info.get('fps')} кадр/с" if info.get("width") else "")
           + ("" if up == src else "; для загрузки — publish/upload.mp4 (moov в начале)"))
     rows, blocked = [], 0
+    client, channels, channel_error = None, [], ""
+    selected = {}
+    if any(route(p, post.get(p) or {}) == "buffer" for p in want):
+        try:
+            client = buffer_client()
+            channels = client.channels()
+        except Exception as e:
+            channel_error = hide(str(e))
+
     for p in want:
         cfg = post.get(p) or {}
         if p in done and not a.again:
@@ -1041,8 +1071,34 @@ def cmd_post(a) -> int:
                     "scheduled": "запланировано"}.get(e.get("status"), "опубликовано")
             rows.append((p, "уже", f"{what} {e.get('at', '')[:16]} {e.get('url', '')}".strip(), []))
             continue
-        acct, problem = READY[p](cfg)
-        probs = ([problem] if problem else []) + fit(p, info, cfg)
+        via = route(p, cfg)
+        if via == "buffer":
+            problem, acct = channel_error, "Buffer"
+            if not problem:
+                try:
+                    selected[p] = buffer_channel(channels, p, cfg)
+                    acct += f" — {selected[p].get('name')} ({selected[p]['id']})"
+                    if p == "instagram" and selected[p].get("type") == "profile":
+                        acct += "; личный Instagram: только напоминание в приложении Buffer"
+                        acct += "; рекомендуем профессиональный аккаунт (Creator достаточно)"
+                        acct += "; Instagram: Settings → Account type and tools → Switch to professional account (путь проверить)"
+                        if selected[p].get("hasActiveMemberDevice") is False:
+                            problem = "Buffer: подключите мобильное приложение и разрешите уведомления"
+                    if p == "tiktok" and selected[p].get("type") == "profile":
+                        acct += "; личный TikTok можно подключить; автоматическую публикацию проверить на живом аккаунте"
+                except Exception as e:
+                    problem = hide(str(e))
+            probs = [problem] if problem else []
+            if info["size"] > 1024 ** 3:
+                probs.append("Buffer: файл больше 1 ГБ")
+            if p == "youtube" and not cfg.get("title"):
+                probs.append("нет youtube.title")
+            if cfg.get("publish_at"):
+                probs.append("Buffer: publish_at не поддерживается этим маршрутом (shareNow)")
+        else:
+            acct, problem = READY[p](cfg)
+            acct = "direct — " + acct
+            probs = ([problem] if problem else []) + fit(p, info, cfg)
         rows.append((p, "готово" if not probs else "НЕТ", acct, probs))
         print(f"\n{TITLES[p]}: {'готово' if not probs else 'не готово'}" + (f" — {acct}" if acct else ""))
         print(f"  текст: {text_of(p, cfg)}")
@@ -1061,12 +1117,24 @@ def cmd_post(a) -> int:
                       if ready else "Публиковать нечего."))
         return 2 if blocked else 0
     failed = 0
+    assets = {}
     for p in ready:
         cfg = post.get(p) or {}
         print(f"\n{TITLES[p]}: публикую…", flush=True)
         entry = {"platform": p, "file": str(src.relative_to(folder)), "sha256": digest, "at": now()}
         try:
-            entry.update(POST[p](folder, up, info, cfg))
+            if route(p, cfg) == "buffer":
+                channel = selected[p]
+                org = channel["organizationId"]
+                if org not in assets:
+                    assets[org] = client.upload(up, org)
+                text = cfg.get("description", "") if p == "youtube" else cfg.get("caption", "")
+                entry.update(client.create(channel, assets[org], cfg, text))
+                entry.update(via="buffer", channel_id=channel["id"])
+                if entry.get("scheduling_type") == "notification":
+                    entry["note"] = "задание принято Buffer; личный Instagram получает только напоминание в приложении Buffer; рекомендуем профессиональный аккаунт (Creator достаточно)"
+            else:
+                entry.update(POST[p](folder, up, info, cfg))
         except Fail as e:
             entry.update(status="failed", error=str(e))
             failed += 1
@@ -1095,7 +1163,10 @@ def cmd_check(a) -> int:
         if e.get("status") == "failed":
             continue
         try:
-            if e["platform"] == "tiktok" and e.get("status") in ("processing", "sent"):
+            if e.get("via") == "buffer":
+                e.update(buffer_client().post_status(e["id"]))
+                changed = True
+            elif e["platform"] == "tiktok" and e.get("status") in ("processing", "sent"):
                 e.update(tt_status(e["id"]))
                 changed = True
             elif e["platform"] == "youtube":
@@ -1108,8 +1179,9 @@ def cmd_check(a) -> int:
                     m = ig("POST", f"{me.get('user_id') or me.get('id')}/media_publish", {"creation_id": e["id"]})
                     e.update(status="published", id=m["id"], note="")
                     changed = True
-        except Fail as x:
-            e["check_error"] = str(x)
+        except Exception as x:
+            e["check_error"] = hide(str(x))
+            changed = True
         print(f"{TITLES[e['platform']]:16} {e.get('status'):10} {e.get('at', '')[:16]}  {e.get('url') or e.get('id')}"
               + (f"  {e['note']}" if e.get("note") else "") + (f"  [{e['check_error']}]" if e.get("check_error") else ""))
     if changed:
@@ -1117,14 +1189,43 @@ def cmd_check(a) -> int:
     return 0
 
 
-def cmd_status(_a) -> int:
+def cmd_status(a) -> int:
+    post = {}
+    if a.folder:
+        try:
+            post = json.loads((a.folder / "publish" / "post.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError) as e:
+            raise Fail(f"не прочитать publish/post.json: {e}") from e
     print(f"Публикация (ключи — страница connect.py; входы — {settings_path()}):")
-    if broker():
+    if broker() and any((post.get(p) or {}).get("via") == "direct" for p in DEFAULT_PLATFORMS):
         print(f"  {broker_status()}")
+    channels = []
+    buffer_ok = False
+    if key("BUFFER_API_KEY"):
+        try:
+            channels = buffer_client().channels()
+            buffer_ok = True
+            print("  Buffer: ключ работает")
+            for c in channels:
+                print(f"    {c['service']}: {c.get('name')} — {c['id']} ({c.get('type')})")
+        except Exception as e:
+            print(f"  Buffer: {hide(str(e))}")
+    else:
+        print("  Buffer: нет BUFFER_API_KEY — connect.py")
     missing = 0
-    for p in PLATFORMS:
-        acct, problem = READY[p]({})
-        print(f"  {'ok ' if not problem else ' - '} {TITLES[p]}: {acct or problem}")
+    for p in DEFAULT_PLATFORMS:
+        if (post.get(p) or {}).get("via") != "direct":
+            connected = [c for c in channels if c.get("service") == p]
+            if buffer_ok and connected:
+                print(f"  ok  {TITLES[p]}: канал в Buffer подключён")
+            else:
+                hint = ("подключите канал в Buffer: https://publish.buffer.com" if buffer_ok else
+                        "каналы Buffer не проверены — настройте BUFFER_API_KEY через connect.py")
+                print(f"   -  {TITLES[p]}: {hint}")
+                missing += 1
+            continue
+        acct, problem = READY[p](post.get(p) or {})
+        print(f"  {'ok ' if not problem else ' - '} {TITLES[p]} (direct): {acct or problem}")
         missing += bool(problem)
     return 2 if missing else 0
 
@@ -1138,7 +1239,8 @@ def main() -> int:
     load_keys()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("status", help="что подключено")
+    st = sub.add_parser("status", help="что подключено")
+    st.add_argument("--folder", type=Path, help="папка ролика для явного выбора via: direct из publish/post.json")
     lg = sub.add_parser("login", help="вход в YouTube или TikTok через браузер")
     lg.add_argument("platform", choices=["youtube", "tiktok", "instagram"])
     lg.add_argument("--port", type=int, default=TT_PORT, help="порт для TikTok (как в настройках приложения)")
@@ -1146,7 +1248,7 @@ def main() -> int:
     tc.add_argument("--set", help="@имя_канала или числовой id")
     po = sub.add_parser("post", help="предпросмотр; с --go — публикация")
     po.add_argument("--folder", required=True, type=Path)
-    po.add_argument("--to", help="площадки через запятую (по умолчанию — все из post.json)")
+    po.add_argument("--to", help="площадки через запятую (по умолчанию — YouTube, Instagram, TikTok из post.json; Telegram только явно)")
     po.add_argument("--go", action="store_true", help="опубликовать (только после «да» пользователя)")
     po.add_argument("--again", action="store_true", help="опубликовать повторно то, что уже есть в журнале")
     ck = sub.add_parser("check", help="обновить статусы из журнала")
