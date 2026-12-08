@@ -23,18 +23,31 @@ function Install-KpSkills {
     function Refresh-Path {
         $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
     }
+    # Программы пишут предупреждения в поток ошибок (npm, pip, winget). При 'Stop' Windows PowerShell 5.1
+    # превращает такую строку в ошибку и обрывает установку, если вывод перехвачен (агент, ISE, лог).
+    # Поэтому внешние программы запускаются только через Run и Exec, с 'Continue' внутри.
     function Run($exe, [string[]]$a) {
         # вывод программы целиком строкой; $null, если программы нет или она упала
+        $ErrorActionPreference = 'Continue'
         try { $o = & $exe @a 2>$null; if ($LASTEXITCODE -eq 0) { return ($o -join "`n").Trim() } } catch {}
         return $null
     }
-    function Node-Ok { $m = Run 'node' @('-p', 'process.versions.node.split(".")[0]'); return ($m -and [int]$m -ge 20) }
+    function Exec($exe, [string[]]$a, [switch]$Quiet) {
+        # запуск с выводом на экран (поток ошибок — обычным текстом); возвращает код выхода
+        $ErrorActionPreference = 'Continue'
+        try {
+            if ($Quiet) { & $exe @a *> $null } else { & $exe @a 2>&1 | ForEach-Object { Write-Host "$_" } }
+            return $LASTEXITCODE
+        } catch { Write-Host "$_"; return 1 }
+    }
+    # node -p "...split('.')..." не годится: PowerShell 5.1 теряет кавычки внутри аргумента
+    function Node-Ok { $v = Run 'node' @('--version'); return ($v -match '^v(\d+)\.' -and [int]$Matches[1] -ge 20) }
     # python.exe из WindowsApps — заглушка Microsoft Store: на запуск с аргументами она ничего не печатает
     function Py-Ok { return ((Run 'python' @('-c', 'import sys; print(int(sys.version_info >= (3, 10)))')) -eq '1') }
     function Winget($id, [string[]]$extra) {
         $a = @('install', '--id', $id, '-e', '--source', 'winget', '--accept-package-agreements', '--accept-source-agreements', '--silent') + $extra
-        & winget @a
-        if ($LASTEXITCODE -ne 0) { Warn "winget не поставил $id (код $LASTEXITCODE)." }
+        $c = Exec 'winget' $a
+        if ($c -ne 0) { Warn "winget не поставил $id (код $c)." }
         Refresh-Path
     }
 
@@ -101,31 +114,25 @@ function Install-KpSkills {
     if ($env:KP_NO_PROGRAMS -ne '1' -and (Test-Path -LiteralPath $sh)) {
         if (Py-Ok) {
             Say 'Ставлю распознавание речи и yt-dlp в общее окружение .kp-video\venv…'
-            & python $sh python --with whisper
-            if ($LASTEXITCODE -ne 0) { Warn 'распознавание речи не встало: агент поставит его при первой надобности.' }
-            & python $sh python --with ytdlp
-            if ($LASTEXITCODE -ne 0) { Warn 'yt-dlp не встал: агент поставит его перед скачиванием роликов.' }
+            if ((Exec 'python' @($sh, 'python', '--with', 'whisper')) -ne 0) { Warn 'распознавание речи не встало: агент поставит его при первой надобности.' }
+            if ((Exec 'python' @($sh, 'python', '--with', 'ytdlp')) -ne 0) { Warn 'yt-dlp не встал: агент поставит его перед скачиванием роликов.' }
             Say 'Ставлю mediapipe для проверки губ (несколько сотен МБ)…'
-            & python $sh python --with lipsync
-            if ($LASTEXITCODE -ne 0) { Warn 'mediapipe не встал: губы аватара скилл проверит по кадрам глазами.' }
+            if ((Exec 'python' @($sh, 'python', '--with', 'lipsync')) -ne 0) { Warn 'mediapipe не встал: губы аватара скилл проверит по кадрам глазами.' }
         }
         if (Node-Ok) {
             Say 'Ставлю Remotion для монтажа один раз на компьютер (~300 МБ, 1–2 мин)…'
-            & python $sh remotion --prepare
-            if ($LASTEXITCODE -ne 0) { Warn 'Remotion не встал: агент поставит его перед первым монтажом.' }
+            if ((Exec 'python' @($sh, 'remotion', '--prepare')) -ne 0) { Warn 'Remotion не встал: агент поставит его перед первым монтажом.' }
         }
     }
 
     # 4. Ключи сервисов: страница в браузере, если обязательные ещё не подключены
     $cn = Join-Path $env:USERPROFILE '.agents\skills\kp-video\scripts\connect.py'
     if ($env:KP_NO_KEYS -ne '1' -and (Test-Path -LiteralPath $cn) -and (Py-Ok)) {
-        & python $cn --check *> $null
-        if ($LASTEXITCODE -ne 0) {
+        if ((Exec 'python' @($cn, '--check') -Quiet) -ne 0) {
             Say ''
             Say 'Открываю страницу «Подключение сервисов»: вставьте ключи HeyGen и ScrapeCreators, затем нажмите «Готово».'
             Say 'Можно закрыть страницу и подключить позже — агент предложит сам.'
-            & python $cn
-            if ($LASTEXITCODE -ne 0) { Warn 'страница подключения не открылась: агент откроет её при первом запуске.' }
+            if ((Exec 'python' @($cn)) -ne 0) { Warn 'страница подключения не открылась: агент откроет её при первом запуске.' }
         }
     }
 
