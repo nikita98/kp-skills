@@ -1,8 +1,9 @@
 # Установка скиллов kp-skills на Windows: нужные программы + скилл для всех найденных ИИ-агентов.
+# Python, Node.js и ffmpeg, если их нет, ставятся своей копией в %USERPROFILE%\.kp-video (без winget и прав администратора).
 #   irm https://raw.githubusercontent.com/nikita98/kp-skills/main/install.ps1 | iex
 # Переменные (для проверки и форков): KP_SKILLS_REPO (owner/repo), KP_SKILLS_REF (ветка), KP_SKILLS_ZIP (URL или
 # путь к zip), KP_SKILLS (имена скиллов через пробел), KP_NO_PROGRAMS=1 — только скилл, без программ,
-# KP_NO_KEYS=1 — не открывать в конце страницу подключения сервисов.
+# KP_NO_KEYS=1 — не открывать в конце страницу подключения сервисов, KP_HOME — другая папка вместо .kp-video.
 # Весь код в функции: если загрузка оборвётся, недокачанный скрипт ничего не выполнит.
 
 function Install-KpSkills {
@@ -20,10 +21,7 @@ function Install-KpSkills {
     function Say($t) { Write-Host $t }
     function Warn($t) { Write-Host "ВНИМАНИЕ: $t" -ForegroundColor Yellow; $script:warn++ }
     function Have($c) { [bool](Get-Command $c -ErrorAction SilentlyContinue) }
-    function Refresh-Path {
-        $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
-    }
-    # Программы пишут предупреждения в поток ошибок (npm, pip, winget). При 'Stop' Windows PowerShell 5.1
+    # Программы пишут предупреждения в поток ошибок (npm, pip, uv). При 'Stop' Windows PowerShell 5.1
     # превращает такую строку в ошибку и обрывает установку, если вывод перехвачен (агент, ISE, лог).
     # Поэтому внешние программы запускаются только через Run и Exec, с 'Continue' внутри.
     function Run($exe, [string[]]$a) {
@@ -44,32 +42,87 @@ function Install-KpSkills {
     function Node-Ok { $v = Run 'node' @('--version'); return ($v -match '^v(\d+)\.' -and [int]$Matches[1] -ge 20) }
     # python.exe из WindowsApps — заглушка Microsoft Store: на запуск с аргументами она ничего не печатает
     function Py-Ok { return ((Run 'python' @('-c', 'import sys; print(int(sys.version_info >= (3, 10)))')) -eq '1') }
-    function Winget($id, [string[]]$extra) {
-        $a = @('install', '--id', $id, '-e', '--source', 'winget', '--accept-package-agreements', '--accept-source-agreements', '--silent') + $extra
-        $c = Exec 'winget' $a
-        if ($c -ne 0) { Warn "winget не поставил $id (код $c)." }
-        Refresh-Path
+    function Fetch($url, $out) {
+        try { Invoke-WebRequest -Uri $url -OutFile $out -UseBasicParsing; return $true } catch { Write-Host "  не скачалось: $url"; return $false }
     }
+    $kp = if ($env:KP_HOME) { $env:KP_HOME } else { Join-Path $env:USERPROFILE '.kp-video' }
+    $bin = Join-Path $kp 'bin'
+    $nodeDir = Join-Path $kp 'node'
+    $env:Path = "$bin;$nodeDir;$env:Path"
+    $arm = ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64')
 
     Say "== Установка kp-skills ($($skills -join ', ')) =="
 
-    # 1. Программы: Node.js 20+, Python 3.10+, ffmpeg
+    # 1. Программы: Node.js 20+, Python 3.10+, ffmpeg. Чего нет — своя копия в %USERPROFILE%\.kp-video,
+    #    без winget, Microsoft Store и прав администратора
     if ($env:KP_NO_PROGRAMS -ne '1') {
-        $need = @()
-        if (-not (Node-Ok)) { $need += 'Node.js' }
-        if (-not (Py-Ok)) { $need += 'Python' }
-        if (-not (Have 'ffmpeg')) { $need += 'ffmpeg' }
-        if ($need.Count -eq 0) {
-            Say 'Программы на месте: Node.js, Python, ffmpeg.'
-        } elseif (-not (Have 'winget')) {
-            Warn "не хватает: $($need -join ', '), а winget нет. Обновите «Установщик приложений» в Microsoft Store (https://apps.microsoft.com/detail/9NBLGGH4NNS1) и запустите команду снова."
-        } else {
-            Say "Ставлю: $($need -join ', ') (через winget, несколько минут; Windows может спросить разрешение — нажмите «Да»)…"
-            if ($need -contains 'Node.js') { Winget 'OpenJS.NodeJS.LTS' @() }
-            if ($need -contains 'Python') { Winget 'Python.Python.3.12' @('--override', '/quiet InstallAllUsers=0 PrependPath=1 Include_launcher=1') }
-            if ($need -contains 'ffmpeg') { Winget 'Gyan.FFmpeg' @() }
+        New-Item -ItemType Directory -Path $bin -Force | Out-Null
+        $dl = Join-Path ([IO.Path]::GetTempPath()) ("kp-programs-" + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $dl | Out-Null
+        try {
+            if (Node-Ok) { Say "Node.js $(Run 'node' @('--version')) — есть." } else {
+                $na = if ($arm) { 'win-arm64' } else { 'win-x64' }
+                $sums = $null
+                try { $sums = (Invoke-WebRequest -Uri 'https://nodejs.org/dist/latest-v22.x/SHASUMS256.txt' -UseBasicParsing).Content } catch {}
+                $m = if ($sums) { [regex]::Match([string]$sums, "node-v[0-9.]+-$na\.zip") } else { $null }
+                if (-not $m -or -not $m.Success) { Warn "не нашёл архив Node.js для $na на nodejs.org" } else {
+                    Say "Скачиваю Node.js ($($m.Value)) в $nodeDir…"
+                    $z = Join-Path $dl 'node.zip'
+                    if (Fetch "https://nodejs.org/dist/latest-v22.x/$($m.Value)" $z) {
+                        Expand-Archive -LiteralPath $z -DestinationPath $dl -Force
+                        if (Test-Path -LiteralPath $nodeDir) { Remove-Item -LiteralPath $nodeDir -Recurse -Force }
+                        Move-Item -LiteralPath (Join-Path $dl ($m.Value -replace '\.zip$', '')) -Destination $nodeDir
+                    }
+                    if (-not (Node-Ok)) { Warn 'Node.js не встал: агент предложит поставить его перед монтажом.' }
+                }
+            }
+
+            if (Py-Ok) { Say "$(Run 'python' @('--version')) — есть." } else {
+                Say "Ставлю Python 3.12 в $kp (через uv, ~40 МБ)…"
+                $uv = Join-Path $bin 'uv.exe'
+                if (-not (Test-Path -LiteralPath $uv)) {
+                    $ua = if ($arm) { 'aarch64' } else { 'x86_64' }
+                    $z = Join-Path $dl 'uv.zip'
+                    if (Fetch "https://github.com/astral-sh/uv/releases/latest/download/uv-$ua-pc-windows-msvc.zip" $z) {
+                        Expand-Archive -LiteralPath $z -DestinationPath (Join-Path $dl 'uv') -Force
+                        Get-ChildItem -LiteralPath (Join-Path $dl 'uv') -Recurse -Filter '*.exe' | Copy-Item -Destination $bin -Force
+                    }
+                }
+                if (Test-Path -LiteralPath $uv) {
+                    $env:UV_PYTHON_INSTALL_DIR = Join-Path $kp 'python'
+                    $env:UV_PYTHON_BIN_DIR = $bin
+                    if ((Exec $uv @('python', 'install', '3.12', '--default', '--preview') -Quiet) -ne 0) {
+                        Exec $uv @('python', 'install', '3.12', '--default', '--preview-features', 'python-install-default') -Quiet | Out-Null
+                    }
+                }
+                if (-not (Py-Ok)) { Warn 'Python не встал. Поставьте Python 3.10+ с https://www.python.org/downloads/ (галочка «Add python.exe to PATH») и запустите эту команду снова.' }
+            }
+
+            if ((Have 'ffmpeg') -and (Have 'ffprobe')) { Say 'ffmpeg — есть.' } else {
+                Say "Скачиваю ffmpeg и ffprobe в $bin (~200 МБ)…"
+                $fa = if ($arm) { 'winarm64' } else { 'win64' }
+                $z = Join-Path $dl 'ff.zip'
+                $ok = Fetch "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-$fa-gpl.zip" $z
+                if (-not $ok -and -not $arm) { $ok = Fetch 'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip' $z }
+                if ($ok) {
+                    Expand-Archive -LiteralPath $z -DestinationPath (Join-Path $dl 'ff') -Force
+                    Get-ChildItem -LiteralPath (Join-Path $dl 'ff') -Recurse -Include 'ffmpeg.exe', 'ffprobe.exe' | Copy-Item -Destination $bin -Force
+                }
+                if (-not ((Have 'ffmpeg') -and (Have 'ffprobe'))) { Warn 'ffmpeg не встал: агент предложит поставить его перед монтажом.' }
+            }
+        } finally {
+            Remove-Item -LiteralPath $dl -Recurse -Force -ErrorAction SilentlyContinue
         }
 
+        # .kp-video\bin и Node.js — в PATH пользователя (тип значения REG_EXPAND_SZ сохраняется)
+        $old = [string](Get-Item -LiteralPath 'HKCU:\Environment').GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+        $parts = @($old -split ';' | Where-Object { $_ -and $_ -ne $bin -and $_ -ne $nodeDir })
+        $newPath = (@($bin, $nodeDir) + $parts) -join ';'
+        if ($newPath -ne $old) {
+            Set-ItemProperty -LiteralPath 'HKCU:\Environment' -Name 'Path' -Value $newPath -Type ExpandString
+        }
+        # запись переменной через .NET рассылает WM_SETTINGCHANGE: новые окна и приложения увидят новый PATH
+        [Environment]::SetEnvironmentVariable('KP_VIDEO_BIN', $bin, 'User')
     }
 
     # 2. Скилл: скачать архив и разложить по папкам агентов
@@ -141,7 +194,7 @@ function Install-KpSkills {
     Say 'Готово.'
     Say ("  Node.js: " + $(if (Node-Ok) { Run 'node' @('--version') } else { 'нет' }))
     Say ("  Python: " + $(if (Py-Ok) { Run 'python' @('--version') } else { 'нет 3.10+' }))
-    Say ("  ffmpeg: " + $(if (Have 'ffmpeg') { 'есть' } else { 'нет' }))
+    Say ("  ffmpeg: " + $(if ((Have 'ffmpeg') -and (Have 'ffprobe')) { 'есть' } else { 'нет' }))
     if ($found.Count -gt 0) {
         Say "Агенты: $($found -join ', '). Скилл в %USERPROFILE%\.agents\skills (Codex, OpenCode, Kimi Code, Gemini CLI, Cursor и др.)$(if ($found -contains 'Claude Code') { ' и %USERPROFILE%\.claude\skills (Claude Code)' })."
         Say 'Закройте и откройте терминал и агента заново, затем напишите, например: «сделай рилс про …».'

@@ -18,7 +18,7 @@ Another place for ~/.kp-video: environment variable KP_HOME.
   python shared.py remotion <project>/remotion             link the project's node_modules to the shared install
   python shared.py yt-dlp <yt-dlp arguments>               run yt-dlp of the shared environment (installs it if missing)
 
-Rules for agents (references/additions.md, section 0): never create a venv or run `npm install` inside a project,
+Rules for agents (references/rules.md): never create a venv or run `npm install` inside a project,
 never override HF_HOME or the model cache. Python 3.10+, stdlib only.
 """
 from __future__ import annotations
@@ -48,6 +48,20 @@ def die(msg: str, code: int = 1) -> None:
 
 def kp_home() -> Path:
     return Path(os.environ.get("KP_HOME") or Path.home() / ".kp-video")
+
+
+def own_programs_on_path() -> None:
+    """Python, Node.js and ffmpeg the installer put into ~/.kp-video (bin/, node/) — first in PATH of this process
+    and the programs it starts, even if the agent was opened before the installer changed PATH."""
+    home = kp_home()
+    dirs = [home / "bin", home / "node" / "bin", home / "node"]
+    have = os.environ.get("PATH", "").split(os.pathsep)
+    add = [str(d) for d in dirs if d.is_dir() and str(d) not in have]
+    if add:
+        os.environ["PATH"] = os.pathsep.join(add + have)
+
+
+own_programs_on_path()
 
 
 def keys_file() -> Path:

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Own recording of the expert instead of the HeyGen avatar and voice (references/additions.md, «Своя запись»).
+"""Own recording of the expert instead of the HeyGen avatar and voice (references/mode-self.md).
 
 The user films himself (vertical, speaking to the camera). The take is the voice and the person on screen:
 no TTS, no avatar, no HeyGen credits.
@@ -13,7 +13,7 @@ no TTS, no avatar, no HeyGen credits.
   python selfrec.py voice --folder <video folder> <file> [<file> ...]
       voice only, no picture: the user records the voice-over on the phone (voice memo, any audio or video file) ->
       audio/voice.wav (48 kHz mono, files joined in the given order, silence over 0.6 s at the ends trimmed).
-      For a handmade product ad: the live voice over the product shots. Then transcribe.py voice, as above.
+      For example, the live voice over product shots or a process video. Then transcribe.py voice, as above.
 
   python selfrec.py segments --folder <video folder> [--take self/take_v1.mp4]
       after the storyboard: one segment per scene with shot "avatar" (the person in the frame) or "overlay"

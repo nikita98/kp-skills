@@ -2,21 +2,27 @@
 
 Отдавай пользователю ссылки из этого файла на всё, чего не хватает: что это, зачем, где взять, как задать. Ключи пользователь получает сам (решения 42, 48) и вставляет на странице «Подключение сервисов» (`python scripts/connect.py`, «Как задать ключ»); в файлы проекта и в git их не пиши.
 
-Проверка среды: `python scripts/heygen.py check` (Python, ffmpeg, Node, ключ HeyGen, доступ к API).
+Проверка среды: `python scripts/shared.py status` (программы и общие технологии), `python scripts/heygen.py check` (ключ HeyGen, доступ к API).
+
+## Установка
+Одна команда ставит всё: программы, скилл для найденных агентов, общие технологии, и открывает страницу ключей. Python, Node.js и ffmpeg заранее не нужны, права администратора и пароль от компьютера — тоже: команда кладёт свои копии в `~/.kp-video/` (Windows: `%USERPROFILE%\.kp-video\`), если их нет в системе.
+- Windows — PowerShell (Пуск → «PowerShell»): `irm https://raw.githubusercontent.com/nikita98/kp-skills/main/install.ps1 | iex`
+- macOS — «Терминал»: `curl -fsSL https://raw.githubusercontent.com/nikita98/kp-skills/main/install.sh | bash`
+
+Не хватает программы — запусти ту же команду ещё раз (она же обновляет скилл). Ниже — что ставится и как поставить вручную.
 
 ## Программы
 
 | Что | Зачем | Где взять | Проверка |
 |---|---|---|---|
-| Python 3.10+ | скрипты скилла | https://www.python.org/downloads/ (Windows: при установке отметить «Add python.exe to PATH») | `python --version` |
-| Node.js 20+ | Remotion (монтаж), JS-среда для yt-dlp | https://nodejs.org/en/download | `node --version` |
-| ffmpeg (с ffprobe) | звук, кадры, проверка ролика | https://ffmpeg.org/download.html; Windows: `winget install Gyan.FFmpeg` (сборки https://www.gyan.dev/ffmpeg/builds/) | `ffmpeg -version` |
+| Python 3.10+ | скрипты скилла | команда установки: через uv в `~/.kp-video/` (https://docs.astral.sh/uv/); вручную — https://www.python.org/downloads/ (Windows: отметить «Add python.exe to PATH») | `python --version` |
+| Node.js 20+ | Remotion (монтаж), JS-среда для yt-dlp | команда установки: архив с https://nodejs.org/dist/ в `~/.kp-video/node/`; вручную — https://nodejs.org/en/download | `node --version` |
+| ffmpeg (с ffprobe) | звук, кадры, проверка ролика | команда установки: готовая сборка в `~/.kp-video/bin/` (Windows — https://www.gyan.dev/ffmpeg/builds/, macOS — https://evermeet.cx/ffmpeg/); вручную — https://ffmpeg.org/download.html | `ffmpeg -version` |
 | Remotion | монтаж | один раз на компьютер: `python scripts/shared.py remotion --prepare` (~300 МБ в `~/.kp-video/remotion/`, плюс ~130 МБ Chrome при первом рендере); проекты подключаются ссылкой — `shared.py remotion <проект>/remotion`; https://www.remotion.dev/docs/ | `npm run typecheck` |
 | yt-dlp | скачивание роликов конкурентов для разбора | один раз на компьютер в общее окружение: `python scripts/shared.py python --with ytdlp` (ставит установщик скилла); запуск — `python scripts/shared.py yt-dlp <аргументы>`; https://github.com/yt-dlp/yt-dlp | `python scripts/shared.py yt-dlp --version` |
 | MediaPipe | автоматическая проверка губ аватара (`lipsync.py`) | один раз на компьютер в общее окружение `~/.kp-video/venv`: `python scripts/shared.py python --with lipsync` (тянет OpenCV и matplotlib; в Linux вместе с faster-whisper заняло около 950 МБ, на Windows — проверить); колёса есть для Windows x64 и ARM, macOS только Apple Silicon (на Mac с Intel не ставится — губы глазами); модель лица 3,7 МБ скачивается при первом запуске; https://pypi.org/project/mediapipe/ | `python -c "import mediapipe"` |
 | Распознавание речи | текст роликов без субтитров (Instagram Reels), таймкоды своей озвучки без HeyGen (`transcribe.py`) | один раз на компьютер в общее окружение: `python scripts/shared.py python --with whisper` (faster-whisper ≥ 1.1); модель `large-v3-turbo` (~1,6 ГБ) скачивается при первом запуске в общий кеш `~/.cache/huggingface` и дальше берётся оттуда — `HF_HOME` не менять. Звук декодирует ffmpeg: faster-whisper 1.2.1 с PyAV 19 падает на `av.open(metadata_errors=…)`, скрипт PyAV не использует. https://github.com/SYSTRAN/faster-whisper | `python scripts/shared.py status` |
 | Общая папка технологий | один раз на компьютер для всех проектов | `~/.kp-video/` (другое место — переменная `KP_HOME`): `venv/`, `remotion/<версии>/`, `keys.env` (ключи сервисов); `python scripts/shared.py status` — что стоит и сколько места занимает | — |
-| Higgsfield CLI (проба) | аватар и озвучка как замена HeyGen — пока проверяется | `npm install -g @higgsfield/cli`, вход `higgsfield auth login`; https://github.com/higgsfield-ai/cli | `higgsfield --version` |
 
 ## Ключи и аккаунты
 
@@ -30,7 +36,7 @@
 Показывай только ключи, которых не хватает для текущего этапа, — не всю таблицу.
 
 ### Как предлагать сервис
-- Ключи подключаются все сразу при настройке (страница `connect.py`). Перед этапом — тихая проверка `python scripts/keys.py --project <проект> --stage <этап>`: какие ключи этапа есть и каких нет (значения не печатает). Предлагай только недостающий ключ этапа (`additions.md`, раздел 0).
+- Ключи подключаются все сразу при настройке (страница `connect.py`). Перед этапом — тихая проверка `python scripts/keys.py --project <проект> --stage <этап>`: какие ключи этапа есть и каких нет (значения не печатает). Предлагай только недостающий ключ этапа (`rules.md`).
 
 | Этап | Ключ | Без ключа |
 |---|---|---|
@@ -41,7 +47,7 @@
 | Сток (`stock`) | `PIXABAY_API_KEY` — по желанию (`PEXELS_API_KEY` — выдача приостановлена, сам не предлагай) | перебивки — моушн-дизайном и материалами пользователя |
 | Публикация (`publish`) | ключи только тех площадок, куда публикует пользователь (карточки «Публикация: …») | ролик выкладывается вручную: агент даёт файл и тексты |
 
-- Предлагая подключить сервис, запусти `python scripts/connect.py`. На странице «Подключение сервисов» есть ссылка «Получить ключ» и шаги. Сообщай об открытии только после подтверждённого запуска страницы в текущем сеансе, о подключении ключа — после результата `ok` для него в `python scripts/connect.py --check` в том же сеансе (раздел 0 в `additions.md`). Если браузер не открылся, дай выведенную скриптом ссылку, если она есть, и шаги из строки «Как получить». Изменились ссылки или шаги — исправь и карточку, и `assets/connect-page/index.html`.
+- Предлагая подключить сервис, запусти `python scripts/connect.py`. На странице «Подключение сервисов» есть ссылка «Получить ключ» и шаги. Сообщай об открытии только после подтверждённого запуска страницы в текущем сеансе, о подключении ключа — после результата `ok` для него в `python scripts/connect.py --check` в том же сеансе (`rules.md`, «Ключи»). Если браузер не открылся, дай выведенную скриптом ссылку, если она есть, и шаги из строки «Как получить». Изменились ссылки или шаги — исправь и карточку, и `assets/connect-page/index.html`.
 - Ссылку бери из карточки, не ищи заново. Перед показом проверь её (пункт 1 выше), если в «Проверено» не сегодняшняя дата. Ищи новую ссылку только если старая не открылась или ведёт не туда — на официальном сайте или в документации сервиса; найденную впиши в карточку с датой.
 - В одном сообщении: зачем сервис (что без него не получится), ссылка и шаги, сколько стоит, что будешь делать после ключа и сколько это потратит. Образец — карточка ScrapeCreators.
 
@@ -55,11 +61,8 @@
 | `PIXABAY_API_KEY` | стоковые видео и фото для перебивок | нет | бесплатно |
 | `PEXELS_API_KEY` | стоковые видео и фото для перебивок | нет | бесплатно; выдача ключей приостановлена |
 | `APIFY_TOKEN` | запасной поиск конкурентов, скриптом не используется | нет | $5 в месяц бесплатно |
-| `TELEGRAM_BOT_TOKEN` | публикация в канал Telegram | нет | бесплатно |
-| `BUFFER_API_KEY` | Reels, Shorts и TikTok через Buffer | нет | Free, один ключ |
-| `INSTAGRAM_ACCESS_TOKEN` | публикация Reels | нет | бесплатно |
-| `YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET` | загрузка Shorts | нет | бесплатная квота |
-| `TIKTOK_CLIENT_KEY`, `TIKTOK_CLIENT_SECRET` | отправка ролика в TikTok | нет | бесплатно |
+| `BUFFER_API_KEY` | публикация в Reels, Shorts и TikTok, до 3 каналов | нет | бесплатно |
+| `SMMBOX_API_KEY` | публикация во много аккаунтов (несколько профилей) | нет | 1 700 ₽/мес, тариф «Эксперт» |
 
 ### HeyGen — `HEYGEN_API_KEY`
 | | |
@@ -74,7 +77,7 @@
 ### ScrapeCreators — `SCRAPECREATORS_API_KEY`
 | | |
 |---|---|
-| Зачем | Поиск аккаунтов и роликов конкурентов в Instagram, TikTok, YouTube с просмотрами и датами (раздел 2, `competitors.py`). |
+| Зачем | Поиск аккаунтов и роликов конкурентов в Instagram, TikTok, YouTube с просмотрами и датами (`research.md`, `competitors.py`). |
 | Как получить | 1. Зарегистрироваться на https://app.scrapecreators.com (карта не нужна). 2. Скопировать ключ в личном кабинете. 3. Проверить баланс: `python scripts/competitors.py credits` (кредиты не тратит). |
 | Оплата | 100 кредитов при регистрации (баланс нового аккаунта владельца 30.11.2026; на сайте и в документации сумма не названа), 1 кредит за запрос; дальше — пакеты на сайте. |
 | Документация | https://docs.scrapecreators.com |
@@ -99,7 +102,7 @@
 ### YouTube Data API — `YOUTUBE_API_KEY`
 | | |
 |---|---|
-| Зачем | Поиск Shorts и каналов YouTube бесплатно, без кредитов ScrapeCreators. Бесплатный режим исследования (`competitors.py --free`, `additions.md`, раздел 2) работает и без ключа (через yt-dlp); с ключом — точные просмотры, лайки и даты. Только YouTube: Instagram и TikTok в нём не ищутся. В платном режиме без ключа YouTube идёт через ScrapeCreators. |
+| Зачем | Поиск Shorts и каналов YouTube бесплатно, без кредитов ScrapeCreators. Бесплатный режим исследования (`competitors.py --free`, `research.md`) работает и без ключа (через yt-dlp); с ключом — точные просмотры, лайки и даты. Только YouTube: Instagram и TikTok в нём не ищутся. В платном режиме без ключа YouTube идёт через ScrapeCreators. |
 | Как получить | 1. Войти на https://console.cloud.google.com. 2. Создать проект: выбор проекта вверху → New Project → Create; выбрать его. 3. Включить API: https://console.cloud.google.com/apis/library/youtube.googleapis.com → Enable. 4. Ключ: https://console.cloud.google.com/apis/credentials → Create credentials → API key. 5. Желательно: Edit API key → API restrictions → Restrict key → открыть список Select APIs, промотать его вниз до конца и отметить последний пункт — YouTube Data API v3 → OK → Save. |
 | Оплата | Бесплатная квота в сутки (поиск дороже остальных запросов) — объём проверить на https://developers.google.com/youtube/v3/getting-started |
 | Если не работает | `competitors.py` проверяет ключ перед работой; при отказе (и если квота кончилась посреди команды) идёт без ключа: в бесплатном режиме — через yt-dlp, в платном — через ScrapeCreators. Ответ `403 ACCESS_DENIED` (Permission denied on the service) при включённом API — в ограничениях ключа выбран другой API: открыть ключ в Credentials, в Selected APIs должен быть YouTube Data API v3. |
@@ -108,7 +111,7 @@
 ### Pixabay — `PIXABAY_API_KEY`
 | | |
 |---|---|
-| Зачем | Бесплатные стоковые видео и фото для перебивок (раздел 8, `stock.py`). Вертикальных видео мало — часто берутся горизонтальные с кадрированием. |
+| Зачем | Бесплатные стоковые видео и фото для перебивок (`storyboard.md`, `stock.py`). Вертикальных видео мало — часто берутся горизонтальные с кадрированием. |
 | Как получить | 1. Зарегистрироваться и войти на https://pixabay.com. 2. Открыть https://pixabay.com/api/docs/ — ключ показан в тексте, в описании параметра `key`. |
 | Оплата | Бесплатно; 100 запросов в минуту. |
 | Проверено | 01.12.2026: ключ получен владельцем, поиск и скачивание работают. |
@@ -132,7 +135,7 @@
 ### Вход в соцсети — для скачивания роликов конкурентов
 | | |
 |---|---|
-| Зачем | yt-dlp скачивает ролики для разбора (раздел 2). Без входа Instagram отдаёт не все ролики, TikTok — только 540–720p без субтитров (проверка 03.12.2026). С входом — все доступные ролики в лучшем качестве. Необязателен: без входа исследование идёт с ограничениями. |
+| Зачем | yt-dlp скачивает ролики для разбора (`research.md`). Без входа Instagram отдаёт не все ролики, TikTok — только 540–720p без субтитров (проверка 03.12.2026). С входом — все доступные ролики в лучшем качестве. Необязателен: без входа исследование идёт с ограничениями. |
 | Где входить | Отдельный профиль Firefox для агента, не основной браузер пользователя (там почта и банк). Создать: в Firefox открыть `about:profiles` → «Создать новый профиль» → имя `kp-agent` → «Запустить профиль в новом браузере»; в нём войти в Instagram, TikTok, YouTube. Дальше yt-dlp берёт вход сам: `--cookies-from-browser firefox:kp-agent` (`BROWSER[:PROFILE]` — имя или путь профиля). Тот же профиль — для ресёрча в браузере. |
 | Аккаунт | Лучше второй, не основной рабочий: «используя аккаунт с yt-dlp, вы рискуете получить бан, временный или постоянный» (yt-dlp wiki, Extractors). Скажи об этом пользователю. |
 | Почему не Chrome | На Windows yt-dlp не расшифровывает cookies Chrome (App-Bound Encryption, issue yt-dlp #10927, открыт; мейнтейнеры: «вероятно, сломано навсегда»). Обход через политику Chrome отключает защиту cookies и стирает их — не предлагать. Edge — не проверено. На macOS `--cookies-from-browser chrome` — проверить. |
@@ -141,8 +144,7 @@
 | Проверено | 03.12.2026: синтаксис `--cookies-from-browser` — по `yt-dlp --help` 2026.11.23; Chrome на Windows, Firefox, cookies.txt — по yt-dlp FAQ, wiki и issue #10927. На ПК владельца не проверено: профиль Firefox с кириллицей в пути, TikTok 1080p со входом, сколько роликов Instagram подряд до ограничений. |
 
 ### Публикация — общее
-Если владелец скилла развернул сервер публикации (`publish.py status` показывает строку «сервер публикации …», решение 79), карточки YouTube, Instagram и TikTok ниже не нужны: пользователь только входит в аккаунт (`publish.py login …`). Карточки — для работы без сервера или со своими приложениями (свои ключи главнее сервера).
-Порядок настройки и публикации — `additions.md`, раздел 13. Ключи вставляются на странице `connect.py` (раздел «Публикация в соцсети»); входы в YouTube и TikTok — `publish.py login …`, токены входа в `~/.kp-video/publish.json` (рядом с `keys.env`, права только у владельца). Аккаунты постинга — основные аккаунты бренда, не аккаунт ресёрча. Проверка всего сразу: `python scripts/publish.py status`.
+Порядок — `publish.md`. Два сервиса: **Buffer** — бесплатно, до 3 каналов (один профиль); **SmmBox** — платно, для нескольких профилей и многих аккаунтов. Пользователь регистрируется, подключает соцсети и создаёт ключ сам; ключ вставляется на странице `connect.py`. Аккаунты постинга — основные аккаунты бренда, не аккаунт ресёрча. Проверка: `python scripts/publish.py status`.
 
 ### Публикация: Buffer — `BUFFER_API_KEY`
 | | |
@@ -154,58 +156,31 @@
 | Ограничения | Free: один ключ; 150 запросов за 15 минут, 600 за сутки, 1000 на канал за 30 дней. Личный Instagram — напоминание в приложении Buffer и завершение вручную. |
 | Instagram | Подключаются Business, Creator и Personal. Для автоматической публикации рекомендуем профессиональный Creator; Business не обязателен. Переключение: профиль → меню → «Настройки и действия» → «Тип аккаунта и инструменты» → «Переключиться на профессиональный аккаунт» → «Автор». Точные названия и путь в текущем приложении не проверены. |
 | TikTok | Подключаются Business и Personal (скриншот владельца от 08.12.2026). 08.12.2026: канал типа `account` опубликовал сразу и публично, не в черновики. Разница Personal и Business не проверена. |
-| Маршрут | При наличии ключа Buffer выбран по умолчанию. `via: "direct"` в объекте площадки `publish/post.json` оставляет прежний маршрут. `buffer_channel_id` выбирает канал. |
+| Выбор аккаунта | `channel` площадки в `publish/post.json` — id из `publish.py status`; подключены и Buffer, и SmmBox — Buffer только с `"service": "buffer"`. |
 | Проверено | 08.12.2026 на аккаунтах владельца (Buffer Free): файл 15 с 1080x1920, MP4 16 МБ, одна загрузка, три поста (`shareNow`, `automatic`). YouTube Shorts с `privacy: "private"` — опубликован и остался приватным; Instagram Reels с бизнес-аккаунта — опубликован; TikTok (канал Buffer типа `account`) — сразу опубликован публично, не в черновики. `publish.py check` через ~1 мин показал у всех трёх «published» и публичные ссылки (поле Post `externalLink` в Buffer GraphQL, записывается в `url` журнала); владелец подтвердил в приложениях. |
 | Не проверено | Доставка напоминания для личного Instagram, разница личного и бизнес-аккаунта TikTok, macOS, точный путь переключения Instagram в приложении. Проверка ключа сама по себе загрузку и публикацию не подтверждает. |
 | Источники | https://developers.buffer.com/guides/getting-started.html ; https://developers.buffer.com/guides/hosting-media.html ; https://developers.buffer.com/examples/create-video-post.html (08.12.2026). |
 
-### Публикация: Telegram — `TELEGRAM_BOT_TOKEN`
-Позже, только по прямому запросу владельца. При первой настройке не предлагать.
+### Публикация: SmmBox — `SMMBOX_API_KEY`
 | | |
 |---|---|
-| Зачем | Бот публикует ролик в канал пользователя (Bot API `sendVideo`). |
-| Как получить | 1. Открыть https://t.me/BotFather, отправить `/newbot`, задать имя и адрес бота (кончается на `bot`). 2. Скопировать токен из ответа (`123456789:AA…`) и вставить на странице `connect.py`. 3. В канале: «Управление каналом» → «Администраторы» → «Добавить администратора» → найти бота по адресу → оставить право «Публикация сообщений». 4. Агент: `python scripts/publish.py telegram-chat` — находит канал и запоминает. |
-| Ограничения | Файл до 50 МБ (больше — скрипт сожмёт копию); подпись до 1024 знаков. |
-| Оплата | Бесплатно. |
-| Проверено | 06.12.2026: методы и лимит 50 МБ — по документации Bot API (https://core.telegram.org/bots/api#sendvideo); на живом канале не проверено. |
-
-### Публикация: Instagram — `INSTAGRAM_ACCESS_TOKEN`
-| | |
-|---|---|
-| Зачем | Публикация Reels от имени аккаунта (Instagram API с входом через Instagram, Content Publishing). |
-| Что нужно | Профессиональный аккаунт Instagram (автор или бизнес). Переключить: приложение Instagram → профиль → меню → «Тип аккаунта и инструменты» → «Переключиться на профессиональный аккаунт» (название пунктов — проверить). Страница Facebook не нужна. |
-| Как получить | 1. https://developers.facebook.com/apps/creation/ — войти через Facebook (аккаунт разработчика создаётся при первом входе), создать приложение; в сценариях выбрать управление контентом в Instagram. 2. В приложении: Instagram → «API setup with Instagram login» → «Generate access tokens» → «Add account», войти в свой Instagram и разрешить доступ. 3. «Generate token» у аккаунта → скопировать → вставить на странице `connect.py`. Токен живёт 60 дней; `publish.py` продлевает его сам раз в неделю (`refresh_access_token`). Названия кнопок кабинета Meta меняются и бывают по-русски — сверять по текущей странице. |
-| Ограничения | Ролик только по публичной ссылке (`video_url`): загрузка файла с компьютера в этом API недоступна (есть только в варианте с входом через Facebook и страницей Facebook) — `additions.md`, раздел 13. Лимит — 50 или 100 публикаций за 24 ч (в документации расходится). |
-| Оплата | Бесплатно. Нужна ли проверка приложения Meta (App Review) для публикации в свой аккаунт, пока приложение в режиме разработки, — проверить на живом аккаунте. |
-| Проверено | 06.12.2026: по документации https://developers.facebook.com/docs/instagram-platform/content-publishing/; на живом аккаунте не проверено. |
-
-### Публикация: YouTube — `YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET`
-| | |
-|---|---|
-| Зачем | Загрузка Shorts на канал пользователя (YouTube Data API, `videos.insert`, вход OAuth). Ключ `YOUTUBE_API_KEY` для поиска загружать не умеет — нужен клиент OAuth. |
-| Как получить | 1. Проект Google Cloud (можно тот же, что для `YOUTUBE_API_KEY`): https://console.cloud.google.com/projectcreate . 2. Включить YouTube Data API v3: https://console.cloud.google.com/apis/library/youtube.googleapis.com → Enable. 3. Экран согласия: https://console.cloud.google.com/auth/branding — имя приложения любое, email пользователя; тип аудитории — External. 4. https://console.cloud.google.com/auth/audience → «Publish app» (In production): в режиме Testing вход слетает каждые 7 дней. 5. https://console.cloud.google.com/auth/clients/create → тип «Desktop app» → скопировать Client ID и Client secret на страницу `connect.py`. 6. Агент: `python scripts/publish.py login youtube` — откроется вход Google; на экране «Google hasn't verified this app» нажать «Advanced» → «Go to … (unsafe)» — это своё приложение пользователя. Адреса консоли Google — проверить (раздел консоли переименовывался в «Google Auth Platform»). |
-| Ограничения | Ролики из непроверенного проекта (созданного после 28.07.2020) могут получить доступ «private» до аудита API — документация противоречит себе; скрипт сообщает, если доступ не тот (`additions.md`, раздел 13). Загрузка стоит единиц квоты (суточная квота бесплатна, по умолчанию 10 000 единиц; сколько единиц стоит `videos.insert`, в документации расходится — проверить). Аудит: https://developers.google.com/youtube/v3/guides/quota_and_compliance_audits |
-| Оплата | Бесплатно. |
-| Проверено | 06.12.2026: вход OAuth для Desktop app (loopback 127.0.0.1, PKCE) и resumable upload — по документации Google; пара ID + секрет проверяется на странице `connect.py` запросом к oauth2.googleapis.com. Загрузка на живой канал не проверена. |
-
-### Публикация: TikTok — `TIKTOK_CLIENT_KEY`, `TIKTOK_CLIENT_SECRET`
-| | |
-|---|---|
-| Зачем | Отправка ролика в TikTok (Content Posting API): по умолчанию в черновики приложения TikTok — пользователь открывает уведомление и публикует сам. |
-| Как получить | 1. https://developers.tiktok.com — войти (аккаунт TikTok), https://developers.tiktok.com/apps/ → создать приложение (для себя). 2. Платформа — Desktop. Продукты — Login Kit и Content Posting API; разрешения — `user.info.basic`, `video.upload`, `video.publish`. 3. Redirect URI для Desktop: `http://127.0.0.1:8772/callback/` (TikTok принимает для Desktop только localhost или 127.0.0.1 с портом; другой порт — `publish.py login tiktok --port N` и тот же порт в URI). 4. Sandbox: включить, добавить свой аккаунт TikTok в Target users — без отправки на проверку (порядок экрана — проверить). 5. Client key и Client secret → на страницу `connect.py`. 6. Агент: `python scripts/publish.py login tiktok` — вход TikTok в браузере. |
-| Ограничения | Без аудита TikTok прямые публикации только приватные («Только я»), поэтому по умолчанию — черновики (`mode: "inbox"`). Работают ли черновики из Sandbox без аудита — проверить на живом аккаунте. Вход живёт 180 дней (токен доступа — 2 ч, скрипт обновляет сам). В черновиках — не больше 5 неопубликованных роликов за 24 ч; 6 запросов в минуту. Критерии аудита: https://developers.tiktok.com/doc/content-sharing-guidelines |
-| Оплата | Бесплатно. |
-| Проверено | 06.12.2026: по документации Login Kit for Desktop (hex SHA256 в `code_challenge`), токены, Content Posting API (загрузка частями, статусы); пара ключей проверяется на странице `connect.py` запросом `client_credentials`. На живом аккаунте не проверено. |
+| Зачем | Публикация в Instagram Reels, YouTube Shorts и TikTok для тех, у кого несколько профилей и много аккаунтов (больше трёх каналов Buffer Free). Российский сервис, оплата в рублях. |
+| Как получить | 1. Зарегистрироваться на https://smmbox.com. 2. Оплатить тариф «Эксперт» (API есть с него): https://smmbox.com/tarif.php. 3. Подключить страницы Instagram, YouTube и TikTok каждого профиля: https://smmbox.com/groups/ (адрес — проверить). 4. Создать ключ в разделе «Публикация через API»: https://smmbox.com/tools/api/. 5. Вставить на странице `connect.py`. |
+| Оплата | «Эксперт» — 1 700 ₽/мес до 50 страниц, за 3 мес −10%, за год 1 190 ₽/мес; карты РФ, СБП, ЮMoney, иностранные карты, криптовалюта; счёт юрлицу — только с тарифа «Бизнес» (3 400 ₽). Бесплатного доступа к API нет, сервис обещает возврат денег, если не подошёл. По странице тарифов 11.12.2026 (`research/12-avtoposting-mnogo-akkauntov.md` в репозитории проекта); перед показом — проверить. |
+| Где хранится | `~/.kp-video/keys.env`, переменная `SMMBOX_API_KEY`; ключ не присылать в чат. |
+| Проверка | Бесплатный запрос `GET /groups` — список подключённых страниц. |
+| Выбор аккаунта | `publish.py status` показывает страницы с id; `channel` площадки в `publish/post.json`; постоянные каналы проекта — строка `Каналы публикации` в `brief.md`. |
+| Не проверено | На живом аккаунте ничего: публичный выход TikTok (`tt_privacy: PUBLIC_TO_EVERYONE`), опция `reels` для Instagram и Shorts, часовой пояс поля `date`, ссылка на пост после выхода, лимиты API. Сделано по спецификации https://smmbox.com/api/spec/openapi.yaml (11.12.2026). На странице тарифов «Публикация через API» указана во всех тарифах, на странице API — только с «Эксперт»: проверить. |
 
 ### Как задать ключ
-- Основной путь — страница «Подключение сервисов»: `python scripts/connect.py`. Открывается в браузере пользователя (адрес 127.0.0.1, только на этом компьютере, с одноразовым токеном). Пользователь вставляет ключ, страница проверяет его бесплатным запросом (HeyGen — список своих голосов, ScrapeCreators — баланс кредитов, Pixabay и YouTube — один поиск) и сохраняет в `~/.kp-video/keys.env` (Windows: `%USERPROFILE%\.kp-video\keys.env`; права только у владельца на macOS и Linux). Этот файл — один на компьютер для всех проектов. `--no-browser` — только напечатать ссылку; `--check` — проверить сохранённые ключи без страницы. Установщик скилла открывает страницу в конце установки.
+- Основной путь — страница «Подключение сервисов»: `python scripts/connect.py`. Открывается в браузере пользователя (адрес 127.0.0.1, только на этом компьютере, с одноразовым токеном). Пользователь вставляет ключ, страница проверяет его бесплатным запросом (HeyGen — список своих голосов, ScrapeCreators — баланс кредитов, Pixabay и YouTube — один поиск, Buffer и SmmBox — список аккаунтов) и сохраняет в `~/.kp-video/keys.env` (Windows: `%USERPROFILE%\.kp-video\keys.env`; права только у владельца на macOS и Linux). Этот файл — один на компьютер для всех проектов. `--no-browser` — только напечатать ссылку; `--check` — проверить сохранённые ключи без страницы. Установщик скилла открывает страницу в конце установки.
 - Порядок поиска ключа в скриптах (`heygen.py`, `competitors.py`, `stock.py`, `keys.py`): переменная окружения → `.env` в папке проекта, текущей папке или корне репозитория (`--env <путь>` — другой файл) → `~/.kp-video/keys.env`. `.env` проекта нужен, только если у проекта свой ключ; не коммитить.
 - Ключ, присланный в чате, допиши строкой `ИМЯ=<ключ>` в `~/.kp-video/keys.env`, не повторяй его в ответах и проверь `connect.py --check`.
 - Переменная окружения тоже работает и главнее файлов (`setx HEYGEN_API_KEY "<ключ>"` в Windows, `export …` в `~/.zshrc` в macOS), но пользователю её не предлагай: страница проще.
 
 ## Музыка и звуки
 
-Скачиваются вручную или браузером, после «да» пользователя (`additions.md`, раздел 10).
+Скачиваются вручную или браузером, после «да» пользователя (`edit.md`).
 - YouTube Audio Library — https://studio.youtube.com → «Фонотека» (нужен канал YouTube).
 - Pixabay Music — https://pixabay.com/music/, звуки — https://pixabay.com/sound-effects/ (через API не отдаются).
 - Freesound — https://freesound.org

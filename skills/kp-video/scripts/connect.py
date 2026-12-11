@@ -37,14 +37,9 @@ SERVICES = [
     ("PIXABAY_API_KEY", "Pixabay", False, True),
     ("YOUTUBE_API_KEY", "YouTube Data API", False, True),
     ("PEXELS_API_KEY", "Pexels", False, False),  # new keys are not issued (setup.md)
-    # publishing (publish.py, additions.md section 13); sign-in tokens are kept by publish.py, not here
-    ("BUFFER_API_KEY", "Buffer — Reels, Shorts, TikTok", False, True),
-    ("TELEGRAM_BOT_TOKEN", "Telegram — бот (позже, по запросу)", False, False),
-    ("INSTAGRAM_ACCESS_TOKEN", "Instagram — токен", False, True),
-    ("YOUTUBE_CLIENT_ID", "YouTube — ID клиента", False, True),
-    ("YOUTUBE_CLIENT_SECRET", "YouTube — секрет клиента", False, True),
-    ("TIKTOK_CLIENT_KEY", "TikTok — Client key", False, True),
-    ("TIKTOK_CLIENT_SECRET", "TikTok — Client secret", False, True),
+    # publishing (publish.py, references/publish.md): Buffer free up to 3 channels, SmmBox paid for many accounts
+    ("BUFFER_API_KEY", "Buffer — Reels, Shorts, TikTok бесплатно", False, True),
+    ("SMMBOX_API_KEY", "SmmBox — много аккаунтов, платно", False, True),
 ]
 NAMES = {s[0] for s in SERVICES}
 
@@ -62,22 +57,6 @@ def get_json(url: str, headers: dict) -> tuple[int, dict | str]:
         return e.code, e.read().decode("utf-8", "replace")[:300]
     except (urllib.error.URLError, TimeoutError, OSError) as e:
         return 0, str(getattr(e, "reason", e))
-
-
-def post_form(url: str, data: dict) -> tuple[int, dict | str]:
-    req = urllib.request.Request(url, data=urllib.parse.urlencode(data).encode(), method="POST",
-                                 headers={"User-Agent": UA, "Content-Type": "application/x-www-form-urlencoded"})
-    try:
-        with urllib.request.urlopen(req, timeout=20) as r:
-            code, body = r.status, r.read().decode("utf-8", "replace")
-    except urllib.error.HTTPError as e:
-        code, body = e.code, e.read().decode("utf-8", "replace")
-    except (urllib.error.URLError, TimeoutError, OSError) as e:
-        return 0, str(getattr(e, "reason", e))
-    try:
-        return code, json.loads(body)
-    except ValueError:
-        return code, body[:300]
 
 
 def check(name: str, value: str) -> tuple[bool, str]:
@@ -122,49 +101,13 @@ def check(name: str, value: str) -> tuple[bool, str]:
         code, d = get_json("https://api.pexels.com/v1/search?query=coffee&per_page=1", {"Authorization": value})
         if code == 200 and isinstance(d, dict):
             return True, "ключ работает"
-    elif name == "TELEGRAM_BOT_TOKEN":
-        code, d = get_json(f"https://api.telegram.org/bot{value}/getMe", {})
-        if code == 200 and isinstance(d, dict) and d.get("ok"):
-            return True, f"бот @{d['result'].get('username')} работает"
-        if code == 404:
-            return False, "Telegram не знает такой токен: скопируйте его из @BotFather целиком"
-        d = str(d).replace(value, "***")
-    elif name == "INSTAGRAM_ACCESS_TOKEN":
-        code, d = get_json("https://graph.instagram.com/me?" + urllib.parse.urlencode(
-            {"fields": "username,account_type", "access_token": value}), {})
-        if code == 200 and isinstance(d, dict):
-            kind = str(d.get("account_type", "")).upper()
-            if kind and kind not in ("BUSINESS", "MEDIA_CREATOR", "CREATOR"):
-                return False, f"@{d.get('username')} — личный аккаунт: переключите на профессиональный (setup.md)"
-            return True, f"аккаунт @{d.get('username')}"
-        if code == 400:
-            return False, "Instagram не принял токен: сгенерируйте новый в кабинете Meta (setup.md)"
-        d = str(d).replace(value, "***")
-    elif name in ("YOUTUBE_CLIENT_ID", "YOUTUBE_CLIENT_SECRET"):
-        cid = value if name == "YOUTUBE_CLIENT_ID" else current("YOUTUBE_CLIENT_ID")[0]
-        sec = value if name == "YOUTUBE_CLIENT_SECRET" else current("YOUTUBE_CLIENT_SECRET")[0]
-        if cid and not cid.endswith(".apps.googleusercontent.com"):
-            return False, "ID клиента кончается на .apps.googleusercontent.com — скопирован не тот текст"
-        if not (cid and sec):
-            return True, "принято; проверю, когда будут и ID, и секрет"
-        code, d = post_form("https://oauth2.googleapis.com/token", {"client_id": cid, "client_secret": sec,
-                            "code": "kp-check", "grant_type": "authorization_code", "redirect_uri": "http://127.0.0.1"})
-        err = d.get("error") if isinstance(d, dict) else ""
-        if err in ("invalid_grant", "redirect_uri_mismatch"):
-            return True, "ID и секрет клиента подходят друг к другу; вход — publish.py login youtube"
-        if err in ("invalid_client", "unauthorized_client"):
-            return False, "Google не принял пару ID + секрет: скопируйте оба из одного клиента OAuth"
-    elif name in ("TIKTOK_CLIENT_KEY", "TIKTOK_CLIENT_SECRET"):
-        ck = value if name == "TIKTOK_CLIENT_KEY" else current("TIKTOK_CLIENT_KEY")[0]
-        sec = value if name == "TIKTOK_CLIENT_SECRET" else current("TIKTOK_CLIENT_SECRET")[0]
-        if not (ck and sec):
-            return True, "принято; проверю, когда будут и Client key, и Client secret"
-        code, d = post_form("https://open.tiktokapis.com/v2/oauth/token/",
-                            {"client_key": ck, "client_secret": sec, "grant_type": "client_credentials"})
-        if code == 200 and isinstance(d, dict) and d.get("access_token"):
-            return True, "Client key и Client secret работают; вход — publish.py login tiktok"
-        if isinstance(d, dict) and d.get("error"):
-            return False, "TikTok не принял пару Client key + Client secret: скопируйте оба со страницы приложения"
+    elif name == "SMMBOX_API_KEY":
+        code, d = get_json("https://smmbox.com/api/v1/groups", {"Authorization": f"Bearer {value}"})
+        if code == 200 and isinstance(d, dict) and d.get("success"):
+            ours = [g for g in d.get("response") or [] if g.get("social") in ("io", "gg", "to")]
+            return True, f"ключ SmmBox работает; страниц Instagram, YouTube, TikTok: {len(ours)}"
+        if isinstance(d, dict) and d.get("success") is False:
+            return False, "SmmBox не принял ключ: проверьте ключ и тариф «Эксперт» (API есть с него)"
     else:
         return False, "неизвестный ключ"
     if code in (401, 403):
@@ -297,7 +240,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def summary() -> int:
     bad_required = 0
-    # research can go free (YouTube only, with or without the YouTube key; additions.md, section 2): ScrapeCreators
+    # research can go free (YouTube only, with or without the YouTube key; research.md): ScrapeCreators
     # is marked required only until any search route is set up
     free_search = bool(current("YOUTUBE_API_KEY")[0])
     for name, title, req, shown in SERVICES:

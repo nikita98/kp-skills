@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Screen-time shares of a video by shot type, from storyboard/storyboard.json, against the targets of kp-video
-(references/additions.md, section 8, «Доли экранного времени»):
+(references/storyboard.md, «Доли экранного времени»):
 
   avatar on screen      the share from «Аватар на экране» in topic.md / brief.md (default 30%), ±5 points;
                         «нет» - no avatar shots at all
@@ -11,8 +11,9 @@
   product (shots of the user's product)   at least 30% when the topic is a product ad (topics/<topic>/product.md)
   clip (fragments of popular videos, footage.py clip)   10-20% when the user wants them («Вставки из роликов: да»
                         in topic.md / brief.md); otherwise only reported
-  handmade              product.md «Ручная работа: да»: no targets at all - the user decides with their own model
-                        what to show; the shares are only reported (references/additions.md, section 1)
+  own scenario          progress.json "scenario": <slug> -> ~/.kp-video/scenarios/<slug>.md, line «Доли:»
+                        (references/mode-custom.md): «нет» - no targets, the shares are only reported;
+                        «в кадре 40%, товар 20%, картинки 15%» - these numbers replace the defaults
 
   python shares.py --folder <video folder>             table + verdict; exit 4 if a target is missed
   python shares.py --folder <video folder> --json      the same as JSON (also written to qa/shares.json)
@@ -27,6 +28,9 @@ import json
 import re
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from shared import kp_home  # noqa: E402
 
 TYPES = ["avatar", "overlay", "motion", "broll", "image", "product", "clip"]
 NAMES = {"avatar": "аватар", "overlay": "графика поверх", "motion": "моушн-дизайн", "broll": "видео-перебивки",
@@ -48,6 +52,27 @@ def field(path: Path, name: str) -> str | None:
     return m.group(1).strip() if m else None
 
 
+def scenario(folder: Path) -> dict | None:
+    """Targets of the user's own scenario, if the video uses one (references/mode-custom.md)."""
+    try:
+        slug = json.loads((folder / "progress.json").read_text(encoding="utf-8")).get("scenario")
+    except (OSError, ValueError):
+        return None
+    if not slug:
+        return None
+    raw = field(kp_home() / "scenarios" / f"{slug}.md", "Доли")
+    if raw is None:
+        return {"name": slug}
+    if re.match(r"\s*(нет|без)", raw, re.I):
+        return {"name": slug, "free": True}
+    out = {"name": slug}
+    for k, pat in (("avatar", r"в кадре\D*(\d+)"), ("product", r"товар\D*(\d+)"), ("image", r"картинк\w*\D*(\d+)")):
+        m = re.search(pat, raw, re.I)
+        if m:
+            out[k] = float(m.group(1))
+    return out
+
+
 def targets(folder: Path) -> dict:
     """Avatar share and product mode from the project files around the video folder
     (<project>/topics/<topic>/videos/<video>/)."""
@@ -64,15 +89,19 @@ def targets(folder: Path) -> dict:
         m = re.search(r"\d+", raw or "")
         avatar = float(m.group()) if m else 30.0
     product = bool(topic and (topic / "product.md").is_file())
-    handmade = bool(product and re.match(r"\s*(да|yes|\+)", field(topic / "product.md", "Ручная работа") or "", re.I))
     clips = None
     for f in ([topic / "topic.md"] if topic else []) + ([project / "brief.md"] if project else []):
         clips = field(f, "Вставки из роликов")
         if clips:
             break
-    common = {"product_mode": product, "handmade": handmade,
+    sc = scenario(folder) or {}
+    common = {"product_mode": product, "free": bool(sc.get("free")), "scenario": sc.get("name"),
+              "image_max": sc.get("image", IMAGE_MAX), "product_min": sc.get("product", PRODUCT_MIN),
               "clips_wanted": bool(clips and re.match(r"\s*(да|yes|\+|\d)", clips, re.I))}
-    if (folder / "self" / "take.json").is_file():
+    is_self = (folder / "self" / "take.json").is_file()
+    if "avatar" in sc:
+        return {"avatar": sc["avatar"], "avatar_source": f"свой сценарий «{sc['name']}»", "self": is_self, **common}
+    if is_self:
         return {"avatar": SELF_SHARE, "avatar_source": "своя запись — 50 на 50", "self": True, **common}
     return {"avatar": avatar, "avatar_source": raw or "по умолчанию 30%", "self": False, **common}
 
@@ -110,26 +139,27 @@ def main() -> int:
     tg = targets(a.folder)
     who = "человек" if tg["self"] else "аватар"
     problems = []
-    if tg["handmade"]:
-        pass  # handmade: no targets, the user decides (additions.md, section 1); the shares are only reported
+    if tg["free"]:
+        pass  # own scenario with «Доли: нет»: the shares are only reported
     elif tg["avatar"] == 0 and pct["avatar"] > 0:
         problems.append(f"аватар {pct['avatar']}%, а в настройках «без аватара»")
     elif tg["avatar"] > 0 and abs(pct["avatar"] - tg["avatar"]) > AVATAR_TOL:
         problems.append(f"{who} в кадре {pct['avatar']}% — цель {tg['avatar']:g}% ±{AVATAR_TOL:g}")
-    if pct["image"] > IMAGE_MAX and not tg["handmade"]:
-        problems.append(f"картинки {pct['image']}% — не больше {IMAGE_MAX:g}%")
-    if tg["clips_wanted"] and not tg["handmade"] and not CLIP_RANGE[0] <= pct["clip"] <= CLIP_RANGE[1]:
+    if pct["image"] > tg["image_max"] and not tg["free"]:
+        problems.append(f"картинки {pct['image']}% — не больше {tg['image_max']:g}%")
+    if tg["clips_wanted"] and not tg["free"] and not CLIP_RANGE[0] <= pct["clip"] <= CLIP_RANGE[1]:
         problems.append(f"вставки из роликов {pct['clip']}% — по просьбе пользователя {CLIP_RANGE[0]:g}–{CLIP_RANGE[1]:g}%")
-    if tg["product_mode"] and not tg["handmade"] and pct["product"] < PRODUCT_MIN:
-        problems.append(f"товар {pct['product']}% — в рекламе товара не меньше {PRODUCT_MIN:g}%")
+    if tg["product_mode"] and not tg["free"] and pct["product"] < tg["product_min"]:
+        problems.append(f"товар {pct['product']}% — в рекламе товара не меньше {tg['product_min']:g}%")
     if unknown:
         problems.append(f"у сцен {', '.join(map(str, unknown))} нет типа shot из {'|'.join(TYPES)} (посчитаны как моушн)")
     out = {"total_s": round(total, 2), "seconds": {t: round(v, 2) for t, v in secs.items()}, "percent": pct,
            "montage_percent": montage, "targets": {"avatar": tg["avatar"], "avatar_tolerance": AVATAR_TOL,
-           "image_max": None if tg["handmade"] else IMAGE_MAX,
-           "product_min": PRODUCT_MIN if tg["product_mode"] and not tg["handmade"] else None,
-           "clip_range": list(CLIP_RANGE) if tg["clips_wanted"] and not tg["handmade"] else None},
-           "avatar_source": tg["avatar_source"], "product_mode": tg["product_mode"], "handmade": tg["handmade"],
+           "image_max": None if tg["free"] else tg["image_max"],
+           "product_min": tg["product_min"] if tg["product_mode"] and not tg["free"] else None,
+           "clip_range": list(CLIP_RANGE) if tg["clips_wanted"] and not tg["free"] else None},
+           "avatar_source": tg["avatar_source"], "product_mode": tg["product_mode"], "scenario": tg["scenario"],
+           "no_targets": tg["free"],
            "self_recording": tg["self"],
            "problems": problems}
     qa = a.folder / "qa"
@@ -138,18 +168,18 @@ def main() -> int:
     if a.json:
         print(json.dumps(out, ensure_ascii=False, indent=1))
     else:
-        print(f"Ролик {total:.1f} с" + (" — реклама ручной работы" if tg["handmade"] else
-                                         " — реклама товара" if tg["product_mode"] else ""))
+        print(f"Ролик {total:.1f} с" + (" — реклама товара" if tg["product_mode"] else "")
+              + (f" — свой сценарий «{tg['scenario']}»" if tg["scenario"] else ""))
         for t in TYPES:
             if secs[t]:
                 name = "человек в кадре" if t == "avatar" and tg["self"] else NAMES[t]
                 print(f"  {name:<19} {secs[t]:6.1f} с  {pct[t]:5.1f}%")
         print(f"  монтаж всего        {total - secs['avatar']:6.1f} с  {montage:5.1f}%")
-        if tg["handmade"]:
-            print("Целей нет: что показывать, решает пользователь (ручная работа) — доли только для отчёта")
+        if tg["free"]:
+            print("Целей нет: в своём сценарии «Доли: нет» — доли только для отчёта")
         else:
-            print(f"Цель: {who} {tg['avatar']:g}% ({tg['avatar_source']}), картинки ≤ {IMAGE_MAX:g}%"
-                  + (f", товар ≥ {PRODUCT_MIN:g}%" if tg["product_mode"] else "")
+            print(f"Цель: {who} {tg['avatar']:g}% ({tg['avatar_source']}), картинки ≤ {tg['image_max']:g}%"
+                  + (f", товар ≥ {tg['product_min']:g}%" if tg["product_mode"] else "")
                   + (f", вставки из роликов {CLIP_RANGE[0]:g}–{CLIP_RANGE[1]:g}%" if tg["clips_wanted"] else ""))
         print("ok" if not problems else "НЕ СХОДИТСЯ:\n  " + "\n  ".join(problems))
     return 4 if problems else 0

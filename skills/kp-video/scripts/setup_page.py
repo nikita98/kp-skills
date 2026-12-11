@@ -13,7 +13,7 @@
 
 Styles: the built-in "Бордо" plus competitor styles of the topic from
 <project>/topics/<topic>/research/styles.json (or --styles), written by the agent from frames of
-competitors' videos (references/additions.md, section 2; format: references/formats.md).
+competitors' videos (references/research.md; format: references/formats.md).
 
 Reading the choice: in the agent's browser — text of #kp-settings (data-ready="1") or
 window.kpSettings after the user pressed "Готово"; in the user's own browser — the user copies it to chat.

@@ -13,7 +13,7 @@
 
 Lock: <video_dir>/.kp-lock.json (token, note, since, updated). A lock untouched for --stale-hours (default 3)
 is reported as stale, but is still taken over only with --steal. Hashes: progress.json ->
-checkpoints.<point>.files {"audio/voice.wav": "<sha256>"}. Rules for agents: references/additions.md, section 0.
+checkpoints.<point>.files {"audio/voice.wav": "<sha256>"}. Rules for agents: references/rules.md.
 Python 3.10+, stdlib only.
 """
 from __future__ import annotations

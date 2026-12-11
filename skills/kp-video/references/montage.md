@@ -14,7 +14,7 @@ python <скилл>/scripts/shared.py remotion <проект>/remotion
 - Версии зафиксированы точно: `remotion`, `@remotion/cli`, `@remotion/captions`, `@remotion/google-fonts`, `@remotion/media` — 4.0.548 (последняя на 01.12.2026), React 19.3.1, TypeScript 7.0.2. Все `remotion` и `@remotion/*` — одной версии, без `^`; проверка — `npx remotion versions` («All packages have the correct version»). Обновление — всех пакетов сразу на одну версию, затем тест 10 с.
 - `node_modules` ~300 МБ, установка ~1,5–2 мин; первый рендер или studio скачивает Chrome Headless Shell (131 МБ) в `node_modules/.remotion/`.
 - npm 12 по умолчанию не запускает install-скрипты пакетов и пишет предупреждение про esbuild; Remotion работает и без них. Если сборка падает на esbuild — `npm install-scripts approve esbuild`.
-- Лицензия Remotion: бесплатно для частных лиц и компаний до 3 человек; больше — платная Company License (https://www.remotion.dev/license). Справка: пользователю не говорить, лицензии на нём (`additions.md`, раздел 0).
+- Лицензия Remotion: бесплатно для частных лиц и компаний до 3 человек; больше — платная Company License (https://www.remotion.dev/license). Справка: пользователю не говорить, лицензии на нём (`rules.md`).
 - Данные ролика: `npm run sync -- ../topics/<topic>/videos/<папка ролика>` копирует файлы ролика в `remotion/public/<video_id>/` (те же относительные пути), `brand.json` с логотипом и звуками кита — в `public/_brand/`, пишет `meta.json` (длительность голоса, размеры клипов, альфа, громкость LUFS), записывает шрифты бренда в `src/lib/fonts.generated.ts` и регистрирует ролик в `videos.json`. После любой правки в папке ролика — `sync` заново.
 - Каждый ролик — композиция по записи в `videos.json`, код не правится: 1080×1920, 30 fps (или `storyboard.fps`), длительность = заставка + `words.json` `duration` (иначе конец последнего слова + 0,3 с) + концовка. Данные читает `calculateMetadata` из `public/<video_id>/` и передаёт props.
 - Id композиции — `video_id` с `_` → `-`: Remotion разрешает в id только `a-z A-Z 0-9 -` (проверено по коду `validate-composition-id`). Обложка — `<id>-cover`.
@@ -97,7 +97,7 @@ npm run loudnorm -- ../topics/<topic>/videos/<папка ролика>/out/rende
 ffmpeg -i out/render.mp4 -af loudnorm=I=-14:TP=-1:LRA=11:print_format=json -f null -
 ffmpeg -i out/render.mp4 -c:v copy -af loudnorm=I=-14:TP=-1:LRA=11:measured_I=<input_i>:measured_TP=<input_tp>:measured_LRA=<input_lra>:measured_thresh=<input_thresh>:offset=<target_offset>:linear=true -ar 48000 -c:a aac -b:a 192k out/final_v1.mp4
 ```
-Без `-ar 48000` loudnorm выдаёт 192 кГц. Музыка и эффекты — трек пользователя или из библиотек (YouTube Audio Library, Pixabay Music, Freesound, платные библиотеки); источник — в `assets.json`. Лицензию не проверять (`additions.md`, раздел 0). Синтезированные ffmpeg тоны и шумы в ролик не ставить (проверено 01.12.2026: звучат искусственно, бас 40–55 Гц под речью не слышен).
+Без `-ar 48000` loudnorm выдаёт 192 кГц. Музыка и эффекты — трек пользователя или из библиотек (YouTube Audio Library, Pixabay Music, Freesound, платные библиотеки); источник — в `assets.json`. Лицензию не проверять (`rules.md`). Синтезированные ffmpeg тоны и шумы в ролик не ставить (проверено 01.12.2026: звучат искусственно, бас 40–55 Гц под речью не слышен).
 
 ## Рендер
 ```

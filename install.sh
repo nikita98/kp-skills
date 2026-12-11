@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Установка скиллов kp-skills на macOS (и Linux): нужные программы + скилл для всех найденных ИИ-агентов.
+# Python, Node.js и ffmpeg, если их нет, ставятся своей копией в ~/.kp-video (без Homebrew, пароля и прав администратора).
 #   curl -fsSL https://raw.githubusercontent.com/nikita98/kp-skills/main/install.sh | bash
 # Переменные (для проверки и форков): KP_SKILLS_REPO (owner/repo), KP_SKILLS_REF (ветка), KP_SKILLS_ZIP (URL или
 # путь к zip), KP_SKILLS (имена скиллов через пробел), KP_NO_PROGRAMS=1 — только скилл, без программ,
-# KP_NO_KEYS=1 — не открывать в конце страницу подключения сервисов.
+# KP_NO_KEYS=1 — не открывать в конце страницу подключения сервисов, KP_HOME — другая папка вместо ~/.kp-video.
 # Весь код в main: если загрузка оборвётся, недокачанный скрипт ничего не выполнит.
 
 main() {
@@ -19,38 +20,71 @@ main() {
   warn() { printf 'ВНИМАНИЕ: %s\n' "$*"; WARN=$((WARN + 1)); }
   WARN=0
 
+  local kp="${KP_HOME:-$HOME/.kp-video}"
+  local bin="$kp/bin"
+  export PATH="$bin:$kp/node/bin:$PATH"
   node_ok() { have node && [ "$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)" -ge 20 ]; }
   py_ok() { have python3 && python3 -c 'import sys; sys.exit(sys.version_info < (3, 10))' 2>/dev/null; }
+  fetch() { curl -fL --retry 3 --progress-bar "$1" -o "$2"; }
 
   say "== Установка kp-skills ($skills) =="
 
-  # 1. Программы: Node.js 20+, Python 3.10+, ffmpeg
+  # 1. Программы: Node.js 20+, Python 3.10+, ffmpeg. Чего нет — своя копия в ~/.kp-video, без Homebrew, пароля и прав администратора
   if [ "${KP_NO_PROGRAMS:-}" != "1" ]; then
-    local need=()
-    node_ok || need+=(node)
-    py_ok || need+=(python)
-    have ffmpeg || need+=(ffmpeg)
-    if [ ${#need[@]} -eq 0 ]; then
-      say "Программы на месте: Node.js, Python, ffmpeg."
-    elif [ "$os" = "Darwin" ]; then
-      if ! have brew; then
-        for b in /opt/homebrew/bin/brew /usr/local/bin/brew; do [ -x "$b" ] && eval "$("$b" shellenv)" && break; done
+    mkdir -p "$bin"
+    local dl
+    dl=$(mktemp -d)
+    local narch farch
+    case "$arch" in arm64|aarch64) narch=arm64; farch=arm64 ;; *) narch=x64; farch=amd64 ;; esac
+
+    if node_ok; then say "Node.js $(node --version) — есть."; else
+      local nos ver
+      [ "$os" = "Darwin" ] && nos=darwin || nos=linux
+      ver=$(curl -fsSL https://nodejs.org/dist/latest-v22.x/SHASUMS256.txt | grep -o "node-v[0-9.]*-$nos-$narch.tar.gz" | head -1)
+      if [ -z "$ver" ]; then warn "не нашёл архив Node.js для $nos-$narch на nodejs.org"; else
+        say "Скачиваю Node.js ($ver) в $kp/node…"
+        if fetch "https://nodejs.org/dist/latest-v22.x/$ver" "$dl/node.tgz"; then
+          rm -rf "$kp/node" && mkdir -p "$kp/node" && tar -xzf "$dl/node.tgz" -C "$kp/node" --strip-components 1
+        fi
+        hash -r; node_ok || warn "Node.js не встал: агент предложит поставить его перед монтажом."
       fi
-      if ! have brew; then
-        say "Ставлю Homebrew (менеджер программ для Mac). Он попросит пароль от Mac — при вводе символы не видны, это нормально."
-        /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)" </dev/tty
-        for b in /opt/homebrew/bin/brew /usr/local/bin/brew; do [ -x "$b" ] && eval "$("$b" shellenv)" && break; done
-        have brew || { say "Homebrew не встал. Поставьте его по https://brew.sh и запустите эту команду снова."; exit 1; }
-        local line='eval "$('"$(command -v brew)"' shellenv)"'
-        grep -qsF "$line" "$HOME/.zprofile" || printf '\n%s\n' "$line" >> "$HOME/.zprofile"
-      fi
-      say "Ставлю: ${need[*]} (через Homebrew, несколько минут)…"
-      brew install "${need[@]}"
-      hash -r
-    else
-      warn "не хватает: ${need[*]}. Поставьте их пакетным менеджером системы (Node.js 20+, Python 3.10+, ffmpeg)."
     fi
 
+    if py_ok; then say "$(python3 --version) — есть."; else
+      say "Ставлю Python 3.12 в $kp (через uv, ~40 МБ)…"
+      if ! [ -x "$bin/uv" ]; then
+        curl -fsSL https://astral.sh/uv/install.sh | env UV_INSTALL_DIR="$bin" UV_NO_MODIFY_PATH=1 sh >/dev/null 2>&1 || true
+      fi
+      if [ -x "$bin/uv" ]; then
+        UV_PYTHON_INSTALL_DIR="$kp/python" UV_PYTHON_BIN_DIR="$bin" "$bin/uv" python install 3.12 --default --preview >/dev/null 2>&1 \
+          || UV_PYTHON_INSTALL_DIR="$kp/python" UV_PYTHON_BIN_DIR="$bin" "$bin/uv" python install 3.12 --default --preview-features python-install-default >/dev/null 2>&1 || true
+      fi
+      hash -r; py_ok || warn "Python не встал. Поставьте Python 3.10+ с https://www.python.org/downloads/ и запустите эту команду снова."
+    fi
+
+    if have ffmpeg && have ffprobe; then say "ffmpeg — есть."; else
+      say "Скачиваю ffmpeg и ffprobe в $bin…"
+      if [ "$os" = "Darwin" ]; then
+        local f
+        for f in ffmpeg ffprobe; do
+          fetch "https://ffmpeg.martin-riedl.de/redirect/latest/macos/$farch/release/$f.zip" "$dl/$f.zip" \
+            && unzip -oq "$dl/$f.zip" -d "$bin" && chmod +x "$bin/$f" && xattr -d com.apple.quarantine "$bin/$f" 2>/dev/null || true
+        done
+      else
+        if fetch "https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-$farch-static.tar.xz" "$dl/ff.txz"; then
+          tar -xJf "$dl/ff.txz" -C "$dl" && cp "$dl"/ffmpeg-*-static/ffmpeg "$dl"/ffmpeg-*-static/ffprobe "$bin/"
+        fi
+      fi
+      hash -r; { have ffmpeg && have ffprobe; } || warn "ffmpeg не встал: агент предложит поставить его перед монтажом."
+    fi
+    rm -rf "$dl"
+
+    # ~/.kp-video/bin и Node.js — в PATH новых окон терминала и агентов
+    local line="export PATH=\"$bin:$kp/node/bin:\$PATH\"" rc
+    for rc in "$HOME/.zprofile" "$HOME/.zshrc" "$HOME/.bash_profile" "$HOME/.profile"; do
+      case "$rc" in *zprofile|*zshrc) [ "$os" = "Darwin" ] || [ -f "$rc" ] || continue ;; *) [ -f "$rc" ] || [ "$rc" = "$HOME/.profile" ] || continue ;; esac
+      grep -qsF "$line" "$rc" || printf '\n# kp-video: свои копии Python, Node.js, ffmpeg\n%s\n' "$line" >> "$rc"
+    done
   fi
 
   # 2. Скилл: скачать архив и разложить по папкам агентов

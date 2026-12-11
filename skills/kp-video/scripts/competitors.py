@@ -10,7 +10,7 @@ Data sources:
 Free mode (--free, before the subcommand): no ScrapeCreators credits are spent. Only YouTube Shorts: through the
 YouTube Data API if YOUTUBE_API_KEY is set (free daily quota; views, likes, dates), otherwise through yt-dlp without
 any key (views and duration; approximate dates in search, none for account videos; rounded views on channel pages). Instagram and TikTok are not searched. ScrapeCreators gives more:
-Instagram and TikTok with views and dates; the user chooses (references/additions.md, section 2).
+Instagram and TikTok with views and dates; the user chooses (references/research.md).
 Without --free, YouTube goes: YOUTUBE_API_KEY -> ScrapeCreators (1 credit) -> yt-dlp if neither key is set.
 
 Keys are read from the environment or from a .env file (--env, default: .env in the

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Real material for the montage, found on the internet by the agent itself: photos of real branded things (a Coca-Cola
 can, a known product, a logo, a place) and fragments of popular videos (a famous ad, a viral video). Generic objects
-(a thermometer, a fir tree, an arrow) are drawn as motion design instead (references/additions.md, section 8).
-Licenses are not checked: that is on the user (section 0).
+(a thermometer, a fir tree, an arrow) are drawn as motion design instead (references/storyboard.md).
+Licenses are not checked: that is on the user (references/rules.md).
 
 Photos
   python footage.py search-images --query "coca-cola can" [--limit 12] [--folder <video folder>]

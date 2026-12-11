@@ -11,7 +11,7 @@ Keys are looked up like the other scripts do: environment, then <project>/.env, 
 folder, .env in the repository root, then ~/.kp-video/keys.env - one file for all projects, written by
 connect.py (--env <file> adds another file). Where to get each key, with
 links and steps: references/setup.md. Before every stage that needs a key, run this and offer the
-missing ones to the user (references/additions.md, section 0). Python 3.10+, stdlib only.
+missing ones to the user (references/rules.md). Python 3.10+, stdlib only.
 """
 from __future__ import annotations
 
@@ -35,13 +35,11 @@ KEYS = [
      "стоковые видео и фото для перебивок", "Pixabay", True),
     ("PEXELS_API_KEY", ["stock"], False,
      "второй сток видео и фото (выдача новых ключей приостановлена)", "Pexels", False),
-    # publishing: only the platforms the user posts to (additions.md, section 13); sign-ins — publish.py status
-    ("TELEGRAM_BOT_TOKEN", ["publish"], False, "публикация в канал Telegram", "Публикация: Telegram", False),
-    ("INSTAGRAM_ACCESS_TOKEN", ["publish"], False, "публикация Reels", "Публикация: Instagram", False),
-    ("YOUTUBE_CLIENT_ID", ["publish"], False, "загрузка Shorts (вместе с секретом)", "Публикация: YouTube", False),
-    ("YOUTUBE_CLIENT_SECRET", ["publish"], False, "загрузка Shorts (вместе с ID)", "Публикация: YouTube", False),
-    ("TIKTOK_CLIENT_KEY", ["publish"], False, "отправка в TikTok (вместе с секретом)", "Публикация: TikTok", False),
-    ("TIKTOK_CLIENT_SECRET", ["publish"], False, "отправка в TikTok (вместе с ключом)", "Публикация: TikTok", False),
+    # publishing (references/publish.md): one of the two services; which one — the number of accounts
+    ("BUFFER_API_KEY", ["publish"], False, "публикация в Reels, Shorts, TikTok бесплатно (до 3 каналов)",
+     "Публикация: Buffer", True),
+    ("SMMBOX_API_KEY", ["publish"], False, "публикация во много аккаунтов (платно, от 1 700 ₽/мес)",
+     "Публикация: SmmBox", True),
 ]
 STAGES = sorted({s for _, st, *_ in KEYS for s in st})
 
@@ -118,9 +116,9 @@ def main() -> int:
         if a.stage == "research":
             print("Выбор пользователя: платный поиск (ScrapeCreators — Instagram, TikTok, YouTube, лучше) или "
                   "бесплатный (только YouTube: competitors.py --free; ключ YOUTUBE_API_KEY по желанию — с ним точные "
-                  "даты) — additions.md, раздел 2. Выбран бесплатный — проверяй с --free.")
+                  "даты) — research.md. Выбран бесплатный — проверяй с --free.")
         if a.stage == "publish":
-            print("Входы и канал — python scripts/publish.py status; порядок — additions.md, раздел 13.")
+            print("Входы и канал — python scripts/publish.py status; порядок — publish.md.")
         if rows and any((r["offer"] or a.stage == "publish") and not r["set"] for r in rows):
             print("Подключить: python scripts/connect.py — страница, где пользователь вставляет ключи; "
                   "они сохраняются для всех проектов этого компьютера")

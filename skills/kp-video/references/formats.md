@@ -16,7 +16,7 @@
   remotion/              один проект Remotion на все темы и ролики (копия assets/remotion-template):
                          videos.json — реестр роликов, public/<video_id>/ — данные ролика (кладёт npm run sync)
                          node_modules — ССЫЛКА на общий Remotion ~/.kp-video/remotion/<версии>/ (shared.py remotion)
-                         venv, node_modules-папок и моделей в проекте нет: они общие на компьютер (additions.md, раздел 0)
+                         venv, node_modules-папок и моделей в проекте нет: они общие на компьютер (rules.md)
   topics/<topic>/        тема роликов; <topic> — латиницей, например cooking, python-basics
     topic.md             ниша, аудитория, цель роликов, CTA и продукт, площадки, поисковые запросы,
                          «Ритм монтажа», «Вставки из роликов: да | нет»; дата создания
@@ -30,7 +30,7 @@
         research.md      разбор лучших роликов
     refs/<platform>_<id>/   скачанный ролик-образец: video.mp4, субтитры, frames/, rhythm.json, rhythm.md, meta.json;
                          одна копия на ролик для всех снимков, не удалять
-    product.md           только у рекламы товара (additions.md, раздел 1): карточка товара, формат ниже
+    product.md           только у рекламы товара (mode-product.md): карточка товара, формат ниже
     product/             фото и видео товара от пользователя
     ideas.json           банк идей темы с отзывами пользователя
     videos/<YYYY-MM-DD>_<slug>/   ролик
@@ -72,7 +72,7 @@
  "downloaded": "2026-12-03", "snapshot": "research/2026-12-03/",
  "liked": [{"at": 12.4, "what": "переход маской по линии", "use": "приём"}]}
 ```
-`liked` — что пользователь отметил при просмотре (`additions.md`, раздел 2): таймкод, что именно, как берём — приём, структура, монтажный ход. Чужие кадры в свой ролик не вставляем.
+`liked` — что пользователь отметил при просмотре (`research.md`): таймкод, что именно, как берём — приём, структура, монтажный ход. Чужие кадры в свой ролик не вставляем.
 
 ## research/styles.json
 ```json
@@ -99,9 +99,10 @@ topics/<topic>/videos/<date>_<slug>/
   storyboard/            storyboard.md, storyboard.json
   assets/                материалы, assets.json, stock_candidates.json; sources/ — скачанные оригиналы роликов (footage.py)
   out/                   test_vN.mp4, final_vN.mp4
-  qa/                    report.json, report.md, contact_sheet.png, safe_zone.png, lipsync.json (scripts/lipsync.py), shares.json (scripts/shares.py)
+  qa/                    report.json, report.md, contact_sheet.png, safe_zone.png, lipsync.json (scripts/lipsync.py), shares.json (scripts/shares.py),
+                         final_check.json (scripts/check_final.py)
   publish/               post.json (что и куда публиковать), log.json (журнал публикаций), upload.mp4 (тот же ролик с moov
-                         в начале), telegram.mp4 (сжатая копия, если ролик больше 50 МБ) — scripts/publish.py
+                         в начале) — scripts/publish.py
 ```
 
 ## progress.json
@@ -109,7 +110,8 @@ topics/<topic>/videos/<date>_<slug>/
 {
   "video_id": "neuro-content_2026-12-01_skolko-stoit-rolik",
   "stage": "voice",
-  "mode": "full",
+  "mode": "avatar",
+  "start": "full",
   "checkpoints": {
     "A": {"status": "approved", "at": "2026-12-01", "what": "идея #8, brand.json v1"},
     "B": {"status": "approved", "at": "2026-12-01", "file": "script/script_v2.json",
@@ -124,7 +126,7 @@ topics/<topic>/videos/<date>_<slug>/
 `files` — контрольные суммы утверждённых файлов, пишет `guard.py approve`, проверяет `guard.py verify`.
 `log` — запись при каждом переходе этапа и правке, время до минут: по нему отчёт считает, сколько занял этап.
 `stage`: research → visual → ideas → script → voice → avatar → storyboard → test → final → done.
-`mode`: `full` — с исследования; `topic` — тема задана пользователем, без банка идей; `fast` — по готовому сценарию пользователя, начинается со `script` (`additions.md`, раздел 1). Пропущенная точка — `"status": "skipped"`.
+`mode` — режим (`SKILL.md`, «Режимы»): `avatar` | `self` | `custom` (тогда `"scenario": "<slug>"` — файл `~/.kp-video/scenarios/<slug>.md`); реклама товара — `"product": true` вместе с режимом основы. `start` — как задана задача (`start.md`): `full` — с исследования; `topic` — тема задана, без банка идей; `fast` — по готовому сценарию, начинается со `script`. Пропущенная точка — `"status": "skipped"`. Точка `F` (публикация) — по желанию.
 
 ## brand.json
 ```json
@@ -204,7 +206,7 @@ topics/<topic>/videos/<date>_<slug>/
 Параметр, который не передавался (например, `expressiveness_boost` у professional-голоса), — `null`.
 
 ## topics/<товар>/product.md
-Карточка товара для рекламы (`additions.md`, раздел 1). Строки «Поле: значение», всё — со слов пользователя; неизвестное — «нет данных», не выдумывать.
+Карточка товара для рекламы (`mode-product.md`). Строки «Поле: значение», всё — со слов пользователя; неизвестное — «нет данных», не выдумывать.
 ```
 Товар: Серьги «Капля», серебро 925, ручная работа
 Для кого: женщины 25–45, носят каждый день
@@ -217,10 +219,9 @@ topics/<topic>/videos/<date>_<slug>/
 Нельзя обещать: лечебные свойства
 Материалы: product/ — 6 фото, 2 видео на модели
 Маркировка: нужна, текст «Реклама. ИП …, erid …» | не нужна | не ответил
-Ручная работа: да
 Подача: голос в кадре | голос за кадром | музыка | другое (по желанию)
 ```
-`Ручная работа: да` — режим ручной работы (`additions.md`, раздел 1): что снимать, решает пользователь; скилл даёт анализ конкурентов, идеи, текст вместе и небольшой монтаж (`tidy.py`); `shares.py` долей не требует. `Подача` — по желанию, если пользователь сам её назвал.
+`Подача` — по желанию, если пользователь сам её назвал.
 
 ## storyboard/storyboard.json
 ```json
@@ -236,14 +237,14 @@ topics/<topic>/videos/<date>_<slug>/
              "volume_db": null}}]}
 ```
 `"voice": "none"` — ролик без голоса (музыка и плашки): нет `voice.wav` и `words.json`, длительность — до конца последней сцены, `on_screen[].at` — в секундах. `media` — настоящее фото или видео сцены из `assets/` (шаблон, `Footage`; `montage.md`, «Реальные фото и видео»). `clip` — вставка из чужого ролика (`footage.py clip`).
-Уровни в дБ — относительно голоса. `transition_in: "brand"` — фирменный переход из `kit`. `captions: false` скрывает субтитры в сцене. `shot` — что главное в кадре сцены, по нему считаются доли экранного времени (`scripts/shares.py`, `additions.md`, раздел 8): `image` — статичные картинки (фото, скриншоты, иллюстрации), `product` — кадры товара, `broll` — видео-перебивки, `overlay` — графика поверх человека на фоне (`avatar_layout: "background"`: во весь кадр, затемнён по `kit.avatar.background_dim`, графика сцены — в `Front`). `cover` — обложка (`npm run cover`): текст хука, `*слово*` — акцентом, кадр аватара на секунде `at`.
+Уровни в дБ — относительно голоса. `transition_in: "brand"` — фирменный переход из `kit`. `captions: false` скрывает субтитры в сцене. `shot` — что главное в кадре сцены, по нему считаются доли экранного времени (`scripts/shares.py`, `storyboard.md`): `image` — статичные картинки (фото, скриншоты, иллюстрации), `product` — кадры товара, `broll` — видео-перебивки, `overlay` — графика поверх человека на фоне (`avatar_layout: "background"`: во весь кадр, затемнён по `kit.avatar.background_dim`, графика сцены — в `Front`). `cover` — обложка (`npm run cover`): текст хука, `*слово*` — акцентом, кадр аватара на секунде `at`.
 
 ## assets/assets.json
 ```json
 [{"id": "a03", "file": "assets/heygen_logo.svg", "kind": "logo|photo|video|music|sfx|font",
   "source": "https://…", "license": "…", "attribution": "…", "real": true}]
 ```
-`kind` у материала из интернета (`footage.py`): `photo` — `assets/img/…`, `url` — прямая ссылка на файл, `width` и `height`; `clip` — `assets/clips/…`, `title` ролика, `from` и `to` — секунды фрагмента в оригинале, `source_file` — скачанный оригинал. Кандидаты поиска фото — `assets/footage_candidates.json`, найденные ролики — `assets/footage_videos.json`. `assets/sources/` — оригиналы роликов целиком (`index.json` — ссылка → файл), листы кадров `<id>_sheet*.jpg` и `.json` (время ячеек `cell_times`, смены планов `cuts`: `[t]` — склейка, `[t1, t2]` — наплыв); в рендер не копируются, после выдачи ролика их можно удалить с согласия пользователя. `source` — откуда взят материал. `license` и `attribution` заполняет `stock.py`; у остальных материалов можно не писать, лицензию агент не проверяет (`additions.md`, раздел 0). Сток пишет сюда `stock.py download`; кандидаты поиска — `assets/stock_candidates.json`. `real: false` — сгенерированное изображение, не выдавать за реальное.
+`kind` у материала из интернета (`footage.py`): `photo` — `assets/img/…`, `url` — прямая ссылка на файл, `width` и `height`; `clip` — `assets/clips/…`, `title` ролика, `from` и `to` — секунды фрагмента в оригинале, `source_file` — скачанный оригинал. Кандидаты поиска фото — `assets/footage_candidates.json`, найденные ролики — `assets/footage_videos.json`. `assets/sources/` — оригиналы роликов целиком (`index.json` — ссылка → файл), листы кадров `<id>_sheet*.jpg` и `.json` (время ячеек `cell_times`, смены планов `cuts`: `[t]` — склейка, `[t1, t2]` — наплыв); в рендер не копируются, после выдачи ролика их можно удалить с согласия пользователя. `source` — откуда взят материал. `license` и `attribution` заполняет `stock.py`; у остальных материалов можно не писать, лицензию агент не проверяет (`rules.md`). Сток пишет сюда `stock.py download`; кандидаты поиска — `assets/stock_candidates.json`. `real: false` — сгенерированное изображение, не выдавать за реальное.
 
 ## refs/<platform>_<id>/rhythm.json
 ```json
@@ -273,35 +274,56 @@ topics/<topic>/videos/<date>_<slug>/
 Один файл на эксперта, для всех тем. Агент читает файл перед роликом; дописывает журнал после правок на точке и в конце ролика; повторившуюся правку переносит в «Правила».
 
 ## publish/post.json
-Пишет агент перед публикацией (`additions.md`, раздел 13). Площадки — те ключи, что есть в файле; лишние не добавляй.
+Пишет агент перед публикацией (`publish.md`). Площадки — те ключи, что есть в файле; лишние не добавляй.
 ```json
 {
  "file": "out/final_v2.mp4",
- "youtube": {"title": "Серьги за 3 шага #shorts", "description": "…", "tags": ["серьги", "ручная работа"],
-             "privacy": "public", "made_for_kids": false, "publish_at": null},
- "instagram": {"caption": "…", "share_to_feed": true, "thumb_offset_ms": 1500, "video_url": null},
- "tiktok": {"caption": "…", "mode": "inbox"}
+ "service": "smmbox",
+ "youtube": {"channel": "201", "title": "Серьги за 3 шага #shorts", "description": "…", "tags": ["серьги", "украшения"],
+             "privacy": "public", "category": "22", "made_for_kids": false},
+ "instagram": {"channel": "101", "caption": "…", "share_to_feed": true, "thumb_offset_ms": 1500},
+ "tiktok": {"channel": "301", "caption": "…", "privacy": "PUBLIC_TO_EVERYONE"}
 }
 ```
-- `file` — путь от папки ролика. Обложку площадки берут из кадра: Instagram — `thumb_offset_ms` (или `cover_url` — публичная ссылка на картинку), TikTok `direct` — `cover_ms`.
-- Длина текста: Telegram — до 1024 знаков, Instagram и TikTok — до 2200, название YouTube — до 100.
-- `youtube.privacy`: `public` | `unlisted` | `private`; `publish_at` — время выхода в ISO 8601 (ролик приватный до него).
-- `tiktok.mode`: `inbox` (в черновики приложения, по умолчанию) | `direct` (сразу; тогда обязателен `privacy`, его выбирает пользователь: `PUBLIC_TO_EVERYONE`, `MUTUAL_FOLLOW_FRIENDS`, `FOLLOWER_OF_CREATOR`, `SELF_ONLY`; ещё `disable_comment`, `disable_duet`, `disable_stitch`, `brand_content`, `brand_organic`).
-- `instagram.video_url` — публичная ссылка на этот же файл (раздел 13, «Instagram: ссылка на файл»).
-
-Маршрут для `youtube`, `instagram`, `tiktok`: `via: "buffer" | "direct"` внутри объекта площадки. Без поля используется Buffer при наличии `BUFFER_API_KEY`, иначе прежний маршрут. `telegram` добавляется только по прямому запросу владельца, через Bot API: `"telegram": {"caption": "Подпись"}`. `buffer_channel_id` — ID канала из `publish.py status`; укажи явно, если доступно несколько каналов одной площадки. Например:
-```json
-{"file": "out/final_v2.mp4", "youtube": {"via": "buffer", "buffer_channel_id": "CHANNEL_ID", "title": "Название", "description": "Описание", "category": "22"}, "instagram": {"via": "buffer", "caption": "Подпись", "share_to_feed": true, "thumb_offset_ms": 1500}}
-```
-Buffer: MP4 загружается один раз, посты создаются отдельно с `shareNow`. Для YouTube `category` — строка с ID категории (по умолчанию `22`); тип — `short`; `privacy` и `made_for_kids` также поддерживаются. `thumb_offset_ms` (или `thumbnail_offset`) — кадр обложки в миллисекундах для Buffer. Для личного Instagram используется уведомление вместо автоматического выхода. `publish_at` в маршруте Buffer отклоняется: этот маршрут публикует сразу. `tiktok.mode` и публичная `instagram.video_url` предназначены для прямого маршрута. `--go` обязателен и для Buffer. Проверено 08.12.2026 на аккаунтах владельца: YouTube (`privacy: "private"` соблюдена), Instagram Reels (бизнес-аккаунт), TikTok (публично сразу). `check` записывает публичную ссылку поста в `url` (поле `externalLink` Buffer). Личный Instagram и macOS не проверены.
+- `file` — путь от папки ролика. MP4 загружается в сервис один раз, посты на площадки создаются отдельно и выходят сразу.
+- `service`: `buffer` | `smmbox`; без поля — SmmBox, если подключён его ключ, иначе Buffer.
+- `channel` — id аккаунта из `publish.py status`; обязателен, если у сервиса несколько аккаунтов одной площадки. Постоянные каналы проекта — строка `Каналы публикации` в `brief.md`.
+- Длина текста: Instagram и TikTok — до 2200 знаков, название YouTube — до 100.
+- `youtube.privacy`: `public` | `unlisted` | `private`; `category` — ID категории YouTube (по умолчанию `22`).
+- `tiktok.privacy` (SmmBox): `PUBLIC_TO_EVERYONE` (по умолчанию) | `MUTUAL_FOLLOW_FRIENDS` | `FOLLOWER_OF_CREATOR` | `SELF_ONLY`. В Buffer TikTok выходит публично.
+- `thumb_offset_ms` — кадр обложки в миллисекундах (Buffer).
+- Личный Instagram в Buffer получает напоминание вместо автоматического выхода.
 
 ## publish/log.json
 Пишет `publish.py`: список записей, по одной на публикацию.
 ```json
 [{"platform": "youtube", "file": "out/final_v2.mp4", "sha256": "…", "at": "2026-12-06T14:05:11+03:00",
-  "status": "published", "id": "VID123", "url": "https://youtube.com/shorts/VID123", "privacy": "public", "note": "Shorts"}]
+  "via": "buffer", "channel_id": "yt1", "status": "published", "id": "post123", "url": "https://youtube.com/shorts/VID123"}]
 ```
-`status`: `published` | `scheduled` (YouTube с `publish_at`) | `sent` (TikTok: в черновиках, ждёт пользователя) | `processing` | `failed` (с `error`). Файл с тем же `sha256` на ту же площадку повторно не публикуется без `--again`.
+`via` — `buffer` | `smmbox`; `channel_id` — аккаунт. `status`: `processing` (сервис принял пост) | `published` (вышел, после `check`) | `sent` (личный Instagram в Buffer: напоминание отправлено, ждёт пользователя) | `failed` (с `error`). Файл с тем же `sha256` на ту же площадку повторно не публикуется без `--again`.
+
+## ~/.kp-video/scenarios/<slug>.md
+Свой сценарий пользователя (`mode-custom.md`). Строки «Поле: значение» читают агент и `shares.py`; текст под заголовками — для агента.
+```
+# Процесс с голосом за кадром
+Когда: «покажи, как я делаю», «ролик-процесс», «как в прошлый раз с вышивкой»
+Основа: своя запись | аватар HeyGen | без голоса (музыка)
+Пропустить: исследование, банк идей
+Длительность: 20–35 с
+Доли: нет | в кадре 40%, товар 30%, картинки 15%
+Создан: 2026-12-11 из topics/vyshivka/videos/2026-12-10_process
+Правки: 2026-12-15 — хук короче, до 6 слов
+
+## Структура
+0–2 с — готовая вещь крупно, хук-вопрос плашкой; 2–25 с — процесс 4–6 планов по 3–4 с, голос за кадром; последние 3 с — вещь и где купить.
+## Монтаж
+Ритм: смена плана каждые 3 с; субтитры по словам снизу; музыка −22 дБ под голосом; переходы — резкие склейки.
+## Спросить у пользователя
+Видео процесса (5–8 планов), фото готовой вещи, цена и где купить.
+## Образец
+topics/vyshivka/videos/2026-12-10_process/out/final_v2.mp4, storyboard/storyboard.json
+```
+`Доли: нет` — без целей, `shares.py` только показывает доли; числа — цели вместо стандартных (`в кадре` — человек или аватар, `товар` — минимум, `картинки` — максимум).
 
 ## report.md
 ```
