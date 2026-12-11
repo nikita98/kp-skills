@@ -271,7 +271,7 @@ def need_platform(a):
     if yt_keyless():
         print("note: YouTube without key (yt-dlp): views and duration; dates approximate in search (date_approx), "
               "none for account videos; views on channel pages rounded (21K); no likes. With YOUTUBE_API_KEY (free) - "
-              "exact numbers and dates: python connect.py, card YouTube Data API.", file=sys.stderr)
+              "exact numbers and dates: python keys.py --open YOUTUBE_API_KEY, card YouTube Data API.", file=sys.stderr)
     elif not have_yt_key():
         print("note: YOUTUBE_API_KEY not set, YouTube goes through ScrapeCreators (1 credit per request)",
               file=sys.stderr)

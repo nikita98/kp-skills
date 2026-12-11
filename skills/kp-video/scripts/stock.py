@@ -231,8 +231,8 @@ def load_env(path: str | None) -> None:
 def need_key(var: str, service: str, url: str) -> str:
     key = os.environ.get(var, "").strip()
     if not key:
-        raise StockError(f"нет {var}: бесплатный ключ {service} — {url}; вставь его на странице «Подключение сервисов» "
-                         f"(python scripts/connect.py), он сохранится в ~/.kp-video/keys.env для всех проектов; "
+        raise StockError(f"нет {var}: бесплатный ключ {service} — {url}; вставь его в файл ключей "
+                         f"(python scripts/keys.py --open {var} — откроется в Блокноте), он сохранится в ~/.kp-video/keys.env для всех проектов; "
                          f"или --source — искать только в сервисе, ключ которого есть")
     return key
 

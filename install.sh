@@ -4,7 +4,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/nikita98/kp-skills/main/install.sh | bash
 # Переменные (для проверки и форков): KP_SKILLS_REPO (owner/repo), KP_SKILLS_REF (ветка), KP_SKILLS_ZIP (URL или
 # путь к zip), KP_SKILLS (имена скиллов через пробел), KP_NO_PROGRAMS=1 — только скилл, без программ,
-# KP_NO_KEYS=1 — не открывать в конце страницу подключения сервисов, KP_HOME — другая папка вместо ~/.kp-video.
+# KP_HOME — другая папка вместо ~/.kp-video.
 # Весь код в main: если загрузка оборвётся, недокачанный скрипт ничего не выполнит.
 
 main() {
@@ -137,16 +137,7 @@ main() {
     fi
   fi
 
-  # 4. Ключи сервисов: страница в браузере, если обязательные ещё не подключены
-  local cn="$HOME/.agents/skills/kp-video/scripts/connect.py"
-  if [ "${KP_NO_KEYS:-}" != "1" ] && [ -f "$cn" ] && py_ok && ! python3 "$cn" --check >/dev/null 2>&1; then
-    say ""
-    say "Открываю страницу «Подключение сервисов»: вставьте ключи HeyGen и ScrapeCreators, затем нажмите «Готово»."
-    say "Можно закрыть страницу и подключить позже — агент предложит сам."
-    python3 "$cn" </dev/null || warn "страница подключения не открылась: агент откроет её при первом запуске."
-  fi
-
-  # 5. Итог
+  # 4. Итог
   say ""
   say "Готово."
   node_ok && say "  Node.js $(node --version)" || say "  Node.js — нет"
@@ -156,6 +147,7 @@ main() {
     local IFS=','
     say "Агенты: $(printf '%s' "${found[*]}" | sed 's/,/, /g'). Скилл в ~/.agents/skills (Codex, OpenCode, Kimi Code, Gemini CLI, Cursor и др.)$( [ -d "$HOME/.claude/skills" ] && printf ' и ~/.claude/skills (Claude Code)')."
     say "Откройте агента заново и напишите, например: «сделай рилс про …»."
+    say "Агент сам откроет гайд и поможет подключить сервисы. Гайд: https://claude.ai/artifact/UCdZb1jGJQ2xXNJzzA5GuF"
   else
     say "ИИ-агент не найден. Скилл положен в ~/.agents/skills — его увидит любой агент, который вы поставите:"
     say "  Claude Code — https://claude.com/product/claude-code (после установки запустите эту команду ещё раз)"

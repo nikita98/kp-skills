@@ -12,7 +12,7 @@ The user's «да» comes first: without --go the script only shows what will go
 Input: <video folder>/publish/post.json (references/formats.md, «publish/post.json»): "service" — buffer|smmbox
 (default: smmbox if its key is set, else buffer); per platform "channel" — account id from `status` (needed when
 the service has several accounts of one platform). Log: publish/log.json; a file already posted to a platform is
-skipped without --again. Keys live in ~/.kp-video/keys.env (page connect.py) and are never printed.
+skipped without --again. Keys live in ~/.kp-video/keys.env (keys.py --open) and are never printed.
 
 Exit codes: 0 ok; 1 error; 2 something is not connected (the message says what to do); 3 the video does not fit;
 5 some platforms failed (the others are posted). KP_PUBLISH_BASE=<url> sends every API request to a test server.
@@ -189,7 +189,7 @@ class Service:
         self.name = name
         self.title, self.key_name, self.connect_url = SERVICES[name]
         if not key(self.key_name):
-            raise Fail(f"{self.title}: нет {self.key_name} — подключите на странице connect.py (setup.md, «Публикация»)", 2)
+            raise Fail(f"{self.title}: нет {self.key_name} — подключите: python scripts/keys.py --open {self.key_name} (setup.md, «Публикация»)", 2)
         if name == "buffer":
             from buffer_api import BufferClient
             self.client = BufferClient(key(self.key_name))
@@ -265,7 +265,7 @@ def service_for(entry_or_post: dict) -> Service:
 
 # ---------- commands ----------
 def cmd_status(a) -> int:
-    print("Публикация (ключи — страница connect.py, ~/.kp-video/keys.env):")
+    print("Публикация (ключи — ~/.kp-video/keys.env, python scripts/keys.py --open):")
     missing = 0
     for name, (title, key_name, url) in SERVICES.items():
         if not key(key_name):
@@ -286,7 +286,7 @@ def cmd_status(a) -> int:
             for x in rows:
                 print(f"    ok  {TITLES[p]}: {x['name']} — id {x['id']}" + (f" ({x['type']})" if x.get("type") else ""))
     if not key("BUFFER_API_KEY") and not key("SMMBOX_API_KEY"):
-        print("Сервис не подключён: Buffer (бесплатно) или SmmBox (платно) — python scripts/connect.py")
+        print("Сервис не подключён: Buffer (бесплатно) или SmmBox (платно) — python scripts/keys.py --open BUFFER_API_KEY")
         return 2
     return 2 if missing else 0
 

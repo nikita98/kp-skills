@@ -30,12 +30,10 @@
         research.md      разбор лучших роликов
     refs/<platform>_<id>/   скачанный ролик-образец: video.mp4, субтитры, frames/, rhythm.json, rhythm.md, meta.json;
                          одна копия на ролик для всех снимков, не удалять
-    product.md           только у рекламы товара (mode-product.md): карточка товара, формат ниже
-    product/             фото и видео товара от пользователя
     ideas.json           банк идей темы с отзывами пользователя
     videos/<YYYY-MM-DD>_<slug>/   ролик
 ```
-Общее на компьютер, вне папки проекта: `~/.kp-video/` (`KP_HOME`) — `venv/`, `remotion/<версии>/`, `keys.env` — ключи сервисов строками `ИМЯ=<ключ>` (пишет `connect.py`; читают все скрипты; `.env` проекта и переменные окружения главнее). Ключей в папке проекта нет, кроме `.env`, если у проекта свой ключ.
+Общее на компьютер, вне папки проекта: `~/.kp-video/` (`KP_HOME`) — `venv/`, `remotion/<версии>/`, `keys.env` — ключи сервисов строками `ИМЯ=<ключ>` (пользователь вставляет ключи в Блокноте — `keys.py --open`; читают все скрипты; `.env` проекта и переменные окружения главнее). Ключей в папке проекта нет, кроме `.env`, если у проекта свой ключ.
 - **Ничего не удалять.** Файлы в папке проекта — снимки исследования, скачанные ролики, кадры, версии сценариев, аудио, рендеры, папки старой структуры — не удаляй и не предлагай удалить сам. Удалять — только по прямой просьбе пользователя. Вместо этого говори, что и где уже лежит (`research/index.md`, «Скачанные ролики»).
 - Работу с темой начинай с `topics/<topic>/topic.md` и `research/index.md`. Новая тема — новая папка в `topics/`; данные другой темы в неё не переноси и для неё не используй, кроме `brief.md`, `brand.json`, `preferences.md`, `pronunciation.json`.
 - `topic.md` — строки «Поле: значение», как в `brief.md`. Поле с тем же названием в `topic.md` перекрывает `brief.md` (например, «Обращение» или «CTA» для одной темы).
@@ -92,7 +90,7 @@ topics/<topic>/videos/<date>_<slug>/
   report.md              отчёт по итогам ролика
   script/                script_vN.md, script_vN.json
   audio/                 voice.wav, tts_request.json, tts_response.json, words.json, captions.json,
-                         probe.json, probe_N.wav; old/<время>/ — прежние озвучки (tts переносит, не удаляет)
+                         probe.json, probe_N.wav; old/<время>/ — прежние озвучки (heygen.py voice переносит, не удаляет)
   avatar/                segments.json, v1.wav, v1.mp4|webm …
   raw/                   копии файлов пользователя (своя запись) и их расшифровки (transcribe.py files)
   self/                  своя запись (selfrec.py prepare; до неё tidy.py пишет <файл>_tidy.<расш> и <файл>_tidy.cuts.json рядом с исходником): take_v1.mp4 (1080×1920, 30 к/с), take.json — исходные файлы, длительность;
@@ -127,7 +125,7 @@ topics/<topic>/videos/<date>_<slug>/
 `files` — контрольные суммы утверждённых файлов, пишет `guard.py approve`, проверяет `guard.py verify`.
 `log` — запись при каждом переходе этапа и правке, время до минут: по нему отчёт считает, сколько занял этап.
 `stage`: research → visual → ideas → script → voice → avatar → storyboard → test → final → done.
-`mode` — режим (`SKILL.md`, «Режимы»): `avatar` | `self` | `custom` (тогда `"scenario": "<slug>"` — файл `~/.kp-video/scenarios/<slug>.md`); реклама товара — `"product": true` вместе с режимом основы. `start` — как задана задача (`start.md`): `full` — с исследования; `topic` — тема задана, без банка идей; `fast` — по готовому сценарию, начинается со `script`. Пропущенная точка — `"status": "skipped"`. Точка `F` (публикация) — по желанию.
+`mode` — режим (`SKILL.md`, «Режимы»): `avatar` | `self` | `custom` (тогда `"scenario": "<slug>"` — файл `~/.kp-video/scenarios/<slug>.md`). `start` — как задана задача (`start.md`): `full` — с исследования; `topic` — тема задана, без банка идей; `fast` — по готовому сценарию, начинается со `script`. Пропущенная точка — `"status": "skipped"`. Точка `F` (публикация) — по желанию.
 
 ## brand.json
 ```json
@@ -170,7 +168,7 @@ topics/<topic>/videos/<date>_<slug>/
   "duration_estimate_s": 47
 }
 ```
-Хук хранится только в `hooks[]`: озвучка ставит выбранный хук перед блоками, поэтому первый блок начинается с фразы после хука. Повтор хука в начале первого блока `heygen.py tts` не пропустит (с `--dry-run` — предупреждение). До точки B хук не выбран (`chosen` у всех `false`): `tts --dry-run` показывает объём для каждого варианта.
+Хук хранится только в `hooks[]`: озвучка ставит выбранный хук перед блоками, поэтому первый блок начинается с фразы после хука. Повтор хука в начале первого блока `heygen.py text` не пропустит. До точки B хук не выбран (`chosen` у всех `false`): `heygen.py text` показывает объём для каждого варианта.
 
 Разметка произношения: `{как видно в субтитрах|как произносит голос}`. Слова из `pronunciation.json` скрипт размечает сам. Голос получает правую часть, субтитры и `words.json` — левую.
 
@@ -178,7 +176,7 @@ topics/<topic>/videos/<date>_<slug>/
 
 ## audio/words.json
 ```json
-{"source": "voice.wav", "tts": "heygen-voice-1", "voice_id": "…", "duration": 47.2,
+{"source": "voice.wav", "tts": "heygen connector create_speech", "duration": 47.2,
  "speed": 1.0, "expressiveness_boost": 1.0,
  "words": [{"i": 0, "text": "Этот", "start": 0.12, "end": 0.38}]}
 ```
@@ -194,35 +192,15 @@ topics/<topic>/videos/<date>_<slug>/
 ```
 Своя запись (`selfrec.py segments`): `{"id": "s01", "start": 0.0, "end": 3.2, "duration": 3.2, "clip": "self/take_v1.mp4", "trim": 0.0, "text": "…", "service": "self"}` — один файл записи на все отрезки, `trim` — откуда в записи начинается отрезок (равен `start`: звук ролика — звук этой записи). `id` отрезка = `id` сцены.
 
-`look`, `motion_prompt`, `engine` перекрывают общие `--look`, `--motion-prompt`, `--engine` команды `heygen.py avatar`; `null` — взять общий.
+`look`, `motion_prompt`, `engine` перекрывают общие `--look`, `--motion-prompt`, `--engine` команды `heygen.py upload-list`; `null` — взять общий. `asset_id` — загруженное аудио отрезка (`heygen.py upload`), `job` — `video_id` из `create_video_from_avatar`.
 
 ## audio/probe.json
 ```json
-{"source": "block 1", "text": "<размеченный текст>", "tts_text": "<текст для голоса>",
- "voice_id": "…", "model": "heygen-voice-1", "language": "ru",
- "variants": [{"n": 1, "speed": 1.0, "expressiveness_boost": 1.0, "audio": "probe_1.wav", "duration": 7.9},
+{"variants": [{"n": 1, "speed": 1.0, "expressiveness_boost": 1.0, "audio": "probe_1.wav", "duration": 7.9},
               {"n": 2, "speed": 1.1, "expressiveness_boost": 0.6, "audio": "probe_2.wav", "duration": 7.2}],
  "chosen": null}
 ```
-Параметр, который не передавался (например, `expressiveness_boost` у professional-голоса), — `null`.
-
-## topics/<товар>/product.md
-Карточка товара для рекламы (`mode-product.md`). Строки «Поле: значение», всё — со слов пользователя; неизвестное — «нет данных», не выдумывать.
-```
-Товар: Серьги «Капля», серебро 925, ручная работа
-Для кого: женщины 25–45, носят каждый день
-Цена: 4 900 ₽
-Где купить: https://… (ссылка из профиля), Ozon — артикул …
-Оффер: −15% по промокоду KAPLYA до 31.12.2026
-Отличия: гипоаллергенно, вес 3 г, замок-английский
-Отзывы: «не снимаю уже месяц» — Анна, 12.11.2026 (скриншот product/review1.png)
-Цифры: продано 340 пар (со слов владельца, 04.12.2026)
-Нельзя обещать: лечебные свойства
-Материалы: product/ — 6 фото, 2 видео на модели
-Маркировка: нужна, текст «Реклама. ИП …, erid …» | не нужна | не ответил
-Подача: голос в кадре | голос за кадром | музыка | другое (по желанию)
-```
-`Подача` — по желанию, если пользователь сам её назвал.
+Пишет `heygen.py probe-save`, выбор (`chosen`) — `heygen.py voice`. Параметр, который не передавался (например, `expressiveness_boost` у professional-голоса), — `null`.
 
 ## storyboard/storyboard.json
 ```json

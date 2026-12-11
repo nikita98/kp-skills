@@ -3,7 +3,7 @@
 #   irm https://raw.githubusercontent.com/nikita98/kp-skills/main/install.ps1 | iex
 # Переменные (для проверки и форков): KP_SKILLS_REPO (owner/repo), KP_SKILLS_REF (ветка), KP_SKILLS_ZIP (URL или
 # путь к zip), KP_SKILLS (имена скиллов через пробел), KP_NO_PROGRAMS=1 — только скилл, без программ,
-# KP_NO_KEYS=1 — не открывать в конце страницу подключения сервисов, KP_HOME — другая папка вместо .kp-video.
+# KP_HOME — другая папка вместо .kp-video.
 # Весь код в функции: если загрузка оборвётся, недокачанный скрипт ничего не выполнит.
 
 function Install-KpSkills {
@@ -178,18 +178,7 @@ function Install-KpSkills {
         }
     }
 
-    # 4. Ключи сервисов: страница в браузере, если обязательные ещё не подключены
-    $cn = Join-Path $env:USERPROFILE '.agents\skills\kp-video\scripts\connect.py'
-    if ($env:KP_NO_KEYS -ne '1' -and (Test-Path -LiteralPath $cn) -and (Py-Ok)) {
-        if ((Exec 'python' @($cn, '--check') -Quiet) -ne 0) {
-            Say ''
-            Say 'Открываю страницу «Подключение сервисов»: вставьте ключи HeyGen и ScrapeCreators, затем нажмите «Готово».'
-            Say 'Можно закрыть страницу и подключить позже — агент предложит сам.'
-            if ((Exec 'python' @($cn)) -ne 0) { Warn 'страница подключения не открылась: агент откроет её при первом запуске.' }
-        }
-    }
-
-    # 5. Итог
+    # 4. Итог
     Say ''
     Say 'Готово.'
     Say ("  Node.js: " + $(if (Node-Ok) { Run 'node' @('--version') } else { 'нет' }))
@@ -198,6 +187,7 @@ function Install-KpSkills {
     if ($found.Count -gt 0) {
         Say "Агенты: $($found -join ', '). Скилл в %USERPROFILE%\.agents\skills (Codex, OpenCode, Kimi Code, Gemini CLI, Cursor и др.)$(if ($found -contains 'Claude Code') { ' и %USERPROFILE%\.claude\skills (Claude Code)' })."
         Say 'Закройте и откройте терминал и агента заново, затем напишите, например: «сделай рилс про …».'
+        Say 'Агент сам откроет гайд и поможет подключить сервисы. Гайд: https://claude.ai/artifact/UCdZb1jGJQ2xXNJzzA5GuF'
     } else {
         Say 'ИИ-агент не найден. Скилл положен в %USERPROFILE%\.agents\skills — его увидит любой агент, который вы поставите:'
         Say '  Claude Code — https://claude.com/product/claude-code (после установки запустите эту команду ещё раз)'

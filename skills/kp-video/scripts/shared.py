@@ -9,7 +9,7 @@ Projects and videos stay in their own folders; heavy tools do not:
                                     link to it (Windows: junction, no admin rights needed)
   ~/.cache/huggingface/             speech models of faster-whisper (the library's own cache, shared with other apps)
   ~/.cache/kp-video/                face model of lipsync.py
-  ~/.kp-video/keys.env              API keys, one file for all projects (connect.py writes it; .env of a project overrides)
+  ~/.kp-video/keys.env              API keys, one file for all projects (the user pastes keys there, keys.py --open; .env of a project overrides)
 Another place for ~/.kp-video: environment variable KP_HOME.
 
   python shared.py status                                  what is installed where, sizes
@@ -65,7 +65,7 @@ own_programs_on_path()
 
 
 def keys_file() -> Path:
-    """API keys of all projects on this computer: KEY=value lines (written by connect.py)."""
+    """API keys of all projects on this computer: KEY=value lines (keys.py --open, --save)."""
     return kp_home() / "keys.env"
 
 
