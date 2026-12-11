@@ -1,12 +1,14 @@
 // Example / placeholder scene: brand background and the scene's on_screen
 // texts popping in at the spoken word. Replace with real scene designs.
+// OnScreen: the same texts without a background, over the person (avatar scenes with on_screen).
+// The scene label (id and time) is shown only in studio, never in a render.
 import React from 'react';
-import {AbsoluteFill, spring, useCurrentFrame, useVideoConfig} from 'remotion';
+import {AbsoluteFill, getRemotionEnvironment, spring, useCurrentFrame, useVideoConfig} from 'remotion';
 import {useVideo} from '../lib/context';
 import {SAFE, SAFE_BOX} from '../lib/kit';
 import type {SceneProps} from './index';
 
-export const Placeholder: React.FC<SceneProps> = ({scene}) => {
+const Texts: React.FC<SceneProps & {bare: boolean}> = ({scene, bare}) => {
   const {data, fonts, c, f} = useVideo();
   const frame = useCurrentFrame(); // from scene start
   const {fps} = useVideoConfig();
@@ -18,10 +20,10 @@ export const Placeholder: React.FC<SceneProps> = ({scene}) => {
     <AbsoluteFill
       style={{
         // overlay scene: drawn over the person in the background (Front), so no background of its own
-        background: scene.shot === 'overlay' ? undefined : `linear-gradient(160deg, ${c('primary')} 0%, ${c('bg')} 70%)`,
+        background: bare || scene.shot === 'overlay' ? undefined : `linear-gradient(160deg, ${c('primary')} 0%, ${c('bg')} 70%)`,
       }}
     >
-      <div
+      {getRemotionEnvironment().isStudio && !bare && <div
         style={{
           position: 'absolute',
           left: SAFE.left,
@@ -34,7 +36,7 @@ export const Placeholder: React.FC<SceneProps> = ({scene}) => {
         }}
       >
         {`${scene.id.toUpperCase()} / ${scene.start.toFixed(2)}–${scene.end.toFixed(2)} С`}
-      </div>
+      </div>}
       <div
         style={{
           position: 'absolute',
@@ -61,6 +63,8 @@ export const Placeholder: React.FC<SceneProps> = ({scene}) => {
                 transform: `scale(${s})`,
                 opacity: frame >= it.from ? 1 : 0,
                 textAlign: 'center',
+                // over a person: dark outline and shadow keep the text readable on any frame
+                ...(bare ? {WebkitTextStroke: `8px ${c('bg')}`, paintOrder: 'stroke fill', textShadow: '0 6px 24px rgba(0,0,0,.55)'} : {}),
               }}
             >
               {it.text}
@@ -71,3 +75,6 @@ export const Placeholder: React.FC<SceneProps> = ({scene}) => {
     </AbsoluteFill>
   );
 };
+
+export const Placeholder: React.FC<SceneProps> = ({scene}) => <Texts scene={scene} bare={false} />;
+export const OnScreen: React.FC<SceneProps> = ({scene}) => <Texts scene={scene} bare />;

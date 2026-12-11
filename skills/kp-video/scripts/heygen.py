@@ -258,9 +258,9 @@ def cmd_check(a) -> None:
         print(f"  {'OK ' if p else 'НЕТ'} {name}" + (f"  {p}" if p else ""))
         ok &= bool(p)
     if not os.environ.get("HEYGEN_API_KEY", "").strip():
-        print("  НЕТ HEYGEN_API_KEY: ключ создаётся на https://platform.heygen.com/api-keys (подробно — references/setup.md); задать переменную окружения "
-              "(PowerShell: $env:HEYGEN_API_KEY = '<ключ>'; постоянно: setx HEYGEN_API_KEY <ключ>). "
-              "Без ключа работают --dry-run и segments.")
+        print("  НЕТ HEYGEN_API_KEY: ключ создаётся на https://platform.heygen.com/api-keys, вставляется на странице "
+              "«Подключение сервисов» (python scripts/connect.py; подробно — references/setup.md). "
+              "Без ключа работают --dry-run и segments; в режиме своей записи ключ не нужен.")
         ok = False
     else:
         r = request("GET", "/v3/models/audio/voices", query="type=private&limit=1")

@@ -231,11 +231,9 @@ def load_env(path: str | None) -> None:
 def need_key(var: str, service: str, url: str) -> str:
     key = os.environ.get(var, "").strip()
     if not key:
-        raise StockError(f"{var} is not set. Get a free {service} API key ({url}) and set it:\n"
-                         f"  PowerShell: $env:{var} = \"<key>\"   (persistent: setx {var} \"<key>\")\n"
-                         f"  macOS/Linux: export {var}=<key>\n"
-                         f"  or a line {var}=<key> in .env (current folder or repo root, --env <path>)\n"
-                         f"Or use --source to search only the service you have a key for.")
+        raise StockError(f"нет {var}: бесплатный ключ {service} — {url}; вставь его на странице «Подключение сервисов» "
+                         f"(python scripts/connect.py), он сохранится в ~/.kp-video/keys.env для всех проектов; "
+                         f"или --source — искать только в сервисе, ключ которого есть")
     return key
 
 

@@ -94,6 +94,7 @@ topics/<topic>/videos/<date>_<slug>/
   audio/                 voice.wav, tts_request.json, tts_response.json, words.json, captions.json,
                          probe.json, probe_N.wav; old/<время>/ — прежние озвучки (tts переносит, не удаляет)
   avatar/                segments.json, v1.wav, v1.mp4|webm …
+  raw/                   копии файлов пользователя (своя запись) и их расшифровки (transcribe.py files)
   self/                  своя запись (selfrec.py prepare; до неё tidy.py пишет <файл>_tidy.<расш> и <файл>_tidy.cuts.json рядом с исходником): take_v1.mp4 (1080×1920, 30 к/с), take.json — исходные файлы, длительность;
                          только голос (selfrec.py voice): voice.json — исходные файлы, длительность (звук — audio/voice.wav)
   storyboard/            storyboard.md, storyboard.json

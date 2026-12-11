@@ -60,7 +60,11 @@ def scenario(folder: Path) -> dict | None:
         return None
     if not slug:
         return None
-    raw = field(kp_home() / "scenarios" / f"{slug}.md", "Доли")
+    path = kp_home() / "scenarios" / f"{slug}.md"
+    if not path.is_file():
+        print(f"ВНИМАНИЕ: в progress.json сценарий «{slug}», но файла {path} нет — доли по режиму основы", file=sys.stderr)
+        return None
+    raw = field(path, "Доли")
     if raw is None:
         return {"name": slug}
     if re.match(r"\s*(нет|без)", raw, re.I):

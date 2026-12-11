@@ -195,7 +195,7 @@ def main() -> int:
     p = sub.add_parser("approve")
     p.add_argument("video")
     p.add_argument("--point", required=True, choices=list("ABCDE"))
-    p.add_argument("--file", action="append", required=True, help="путь от папки ролика; можно несколько")
+    p.add_argument("--file", action="extend", nargs="+", required=True, help="пути от папки ролика: --file a b c или --file a --file b")
     p = sub.add_parser("verify")
     p.add_argument("video")
     a = ap.parse_args()

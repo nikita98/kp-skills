@@ -118,7 +118,7 @@ def main() -> int:
                   "бесплатный (только YouTube: competitors.py --free; ключ YOUTUBE_API_KEY по желанию — с ним точные "
                   "даты) — research.md. Выбран бесплатный — проверяй с --free.")
         if a.stage == "publish":
-            print("Входы и канал — python scripts/publish.py status; порядок — publish.md.")
+            print("Подключённые аккаунты — python scripts/publish.py status; порядок — publish.md.")
         if rows and any((r["offer"] or a.stage == "publish") and not r["set"] for r in rows):
             print("Подключить: python scripts/connect.py — страница, где пользователь вставляет ключи; "
                   "они сохраняются для всех проектов этого компьютера")

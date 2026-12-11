@@ -248,6 +248,9 @@ def cmd_ytdlp(args: list[str]) -> int:
 def cmd_status(a) -> int:
     home = kp_home()
     py = venv_python()
+    for name in ("ffmpeg", "ffprobe", "node", "npm"):
+        w = shutil.which(name) or shutil.which(name + ".cmd")
+        print(f"  {name}: {w or 'нет — запусти команду установки скилла ещё раз (references/setup.md, «Установка»)'}")
     print(f"Общая папка: {home}")
     if py.is_file():
         print(f"  Python окружение: {py.parent.parent} ({mb(du(py.parent.parent))})")
