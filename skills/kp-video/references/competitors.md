@@ -44,15 +44,17 @@ python scripts/competitors.py search-accounts --platform tiktok --query "ней�
 python scripts/competitors.py search-accounts --platform youtube --query "нейросети для контента" --out R/search_youtube_1.json
 python scripts/competitors.py search-videos --platform tiktok --query "автоматизация контента нейросети" --out R/search_tiktok_2.json
 python scripts/competitors.py search-videos --platform instagram --query "нейросети для рилс" --out R/search_instagram_2.json
+python scripts/competitors.py similar --platform instagram --handle oireels --handle other.account --out R/similar_instagram.json
 python scripts/competitors.py account-videos --platform instagram --handle oireels --handle other.account --out R/accounts.json
 python scripts/competitors.py account-videos --platform tiktok --handle neirostroy67 --pages 2 --out R/accounts_tiktok.json
 python scripts/competitors.py account-videos --platform youtube --handle @name --out R/accounts_youtube.json
 python scripts/competitors.py table --in R/accounts.json --in R/accounts_tiktok.json --only-outliers --out R/table.md
 ```
 
+- `similar` — снежный ком: 1 запрос на автора. Instagram — `edge_related_profiles` профиля (есть не у каждого аккаунта, без числа подписчиков), TikTok — первая страница подписок автора (`user/following`). `near` — от кого найден, `no_data` — у кого площадка ничего не отдала. Поля сверены с docs.scrapecreators.com 12.12.2026, живой запрос не делался — проверить на первом исследовании.
 - `--factor` (по умолчанию 2): выброс — ролик с просмотрами ≥ медиана просмотров аккаунта × factor. Медиана считается по загруженным роликам (одна страница: Instagram ≈ 12, TikTok ≈ 10, YouTube ≈ 48 Shorts); `--pages N` берёт больше (N запросов на аккаунт).
 - Сколько приходит за запрос (30.11.2026): поиск аккаунтов — Instagram ≈ 5, TikTok ≈ 30, YouTube ≈ 20 каналов; поиск роликов — Instagram ≈ 10, TikTok ≈ 30, YouTube ≈ 25 Shorts (без канала и даты). `--limit` только обрезает выдачу.
-- Схема работы: `search-accounts` и `search-videos` (по 3–5 запросов на площадку) → таблица кандидатов пользователю → «да» → `competitors.md` в папке снимка → `account-videos` для 10–20 аккаунтов → `table --only-outliers` → разбор лучших роликов. После каждого шага — запись в `research/index.md`.
+- Схема работы: `search-accounts` и `search-videos` (по 3–5 запросов на площадку) → `similar` от 3–5 лучших (снежный ком) → таблица кандидатов пользователю → его выбор → `competitors.md` в папке снимка → `account-videos` для 10–20 аккаунтов → `table --only-outliers` → разбор лучших роликов. После каждого шага — запись в `research/index.md`.
 
 ## Разбор лучших роликов (yt-dlp)
 

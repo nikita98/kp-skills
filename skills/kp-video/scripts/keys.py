@@ -41,25 +41,25 @@ UA = "kp-video-keys/1.0"
 KEYS = [
     ("SCRAPECREATORS_API_KEY", ["research"], True,
      "поиск конкурентов и их роликов с просмотрами и датами", "ScrapeCreators", True,
-     "ScrapeCreators — поиск конкурентов в Instagram, TikTok, YouTube: https://app.scrapecreators.com"),
+     "ScrapeCreators: поиск конкурентов в Instagram, TikTok, YouTube: https://app.scrapecreators.com"),
     ("YOUTUBE_API_KEY", ["research"], False,
      "бесплатный поиск по YouTube Shorts с точными просмотрами и датами (без ключа — тоже бесплатно, "
      "но даты примерные; Instagram и TikTok — только платно)",
      "YouTube Data API", True,
-     "YouTube Data API — бесплатный поиск по YouTube: https://console.cloud.google.com/apis/credentials"),
+     "YouTube Data API: бесплатный поиск по YouTube: https://console.cloud.google.com/apis/credentials"),
     ("PIXABAY_API_KEY", ["stock"], False,
-     "стоковые видео и фото для перебивок", "Pixabay", True,
-     "Pixabay — бесплатный сток видео и фото: https://pixabay.com/api/docs/"),
+     "стоковые видео и фото для перебивок", "Pixabay", False,
+     "Pixabay: бесплатный сток видео и фото: https://pixabay.com/api/docs/"),
     ("PEXELS_API_KEY", ["stock"], False,
      "второй сток видео и фото (выдача новых ключей приостановлена)", "Pexels", False,
-     "Pexels — второй сток (новые ключи не выдают): https://www.pexels.com/api/"),
+     "Pexels: второй сток (новые ключи не выдают): https://www.pexels.com/api/"),
     # publishing (references/publish.md): one of the two services; which one — the number of accounts
     ("BUFFER_API_KEY", ["publish"], False, "публикация в Reels, Shorts, TikTok бесплатно (до 3 каналов)",
      "Публикация: Buffer", True,
-     "Buffer — публикация бесплатно, до 3 каналов: https://publish.buffer.com/settings/api"),
+     "Buffer: публикация бесплатно, до 3 каналов: https://publish.buffer.com/settings/api"),
     ("SMMBOX_API_KEY", ["publish"], False, "публикация во много аккаунтов (платно, от 1 700 ₽/мес)",
      "Публикация: SmmBox", True,
-     "SmmBox — публикация во много аккаунтов, платно: https://smmbox.com/tools/api/"),
+     "SmmBox: публикация во много аккаунтов, платно: https://smmbox.com/tools/api/"),
 ]
 NAMES = [k[0] for k in KEYS]
 STAGES = sorted({s for _, st, *_ in KEYS for s in st})
@@ -294,7 +294,7 @@ def main() -> int:
         print(f"{a.save}: сохранено в {keys_file()}; {msg}")
         return 0 if ok else 2
     if a.open is not None:
-        names = a.open or NAMES
+        names = a.open or [k[0] for k in KEYS if k[5]]
         unknown = [n for n in names if n not in NAMES]
         if unknown:
             print(f"ОШИБКА: неизвестные ключи {', '.join(unknown)}; есть: {', '.join(NAMES)}", file=sys.stderr)

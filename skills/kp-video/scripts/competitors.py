@@ -20,6 +20,7 @@ Subcommands (all print JSON to stdout, or to --out):
   credits                      remaining ScrapeCreators credits
   search-accounts              find accounts by keyword          (1 request per call)
   search-videos                find videos by keyword, with views (1 request per call)
+  similar                      snowball: accounts close to the given ones, Instagram and TikTok (1 request per handle)
   account-videos               videos of given accounts + median + outliers
   table                        render research.md table from account-videos JSON
 
@@ -325,6 +326,45 @@ def search_accounts(a):
     emit({"query": a.query, "platform": a.platform, "accounts": out[: a.limit]}, a.out)
 
 
+# ---------------------------------------------------------------- similar (snowball)
+
+def similar_to(platform, handle):
+    """Instagram: "related profiles" of the account (not every account has them, no follower counts).
+    TikTok: accounts it follows (first page)."""
+    if platform == "instagram":
+        d = sc("/v1/instagram/profile", handle=handle)
+        user = (d.get("data") or {}).get("user") or {}
+        nodes = [e.get("node") or {} for e in (user.get("edge_related_profiles") or {}).get("edges") or []]
+        return [{"platform": platform, "handle": n.get("username"), "name": n.get("full_name"), "followers": None,
+                 "url": "https://www.instagram.com/%s/" % n.get("username")}
+                for n in nodes if n.get("username") and not n.get("is_private")]
+    d = sc("/v1/tiktok/user/following", handle=handle, trim="true")
+    return [{"platform": platform, "handle": u.get("unique_id"), "name": u.get("nickname"),
+             "followers": u.get("follower_count"), "url": "https://www.tiktok.com/@%s" % u.get("unique_id")}
+            for u in d.get("followings") or [] if u.get("unique_id")]
+
+
+def similar(a):
+    seeds = list(dict.fromkeys(clean_handle(h) for h in a.handle))
+    found, empty, errors = {}, [], []
+    for seed in seeds:
+        try:
+            near = similar_to(a.platform, seed)
+        except SystemExit as e:  # one closed or renamed account must not lose the paid answers of the others
+            errors.append({"handle": seed, "error": str(e)})
+            continue
+        if not near:
+            empty.append(seed)
+        for acc in near:
+            if acc["handle"].lower() not in {s.lower() for s in seeds}:
+                found.setdefault(acc["handle"].lower(), {**acc, "near": []})["near"].append(seed)
+    accounts = sorted(found.values(), key=lambda x: (-len(x["near"]), -(x["followers"] or 0)))
+    emit({"platform": a.platform, "seeds": seeds, "no_data": empty, "errors": errors,
+          "accounts": accounts[: a.limit]}, a.out)
+    if errors and len(errors) == len(seeds):
+        sys.exit("similar: no seed account answered, see errors")
+
+
 # ---------------------------------------------------------------- search-videos
 
 def search_videos(a):
@@ -582,6 +622,13 @@ def main():
     common(p)
     p.set_defaults(fn=search_videos)
 
+    p = sub.add_parser("similar", help="snowball: accounts close to the given ones (Instagram, TikTok)")
+    p.add_argument("--platform", required=True, choices=["instagram", "tiktok"])
+    p.add_argument("--handle", required=True, action="append", help="handle or profile URL; repeatable")
+    p.add_argument("--limit", type=int, default=40)
+    common(p)
+    p.set_defaults(fn=similar)
+
     p = sub.add_parser("account-videos", help="videos of accounts, median views, outliers")
     p.add_argument("--platform", required=True, choices=plat)
     p.add_argument("--handle", required=True, action="append",
@@ -602,7 +649,7 @@ def main():
     global FREE
     FREE = a.free or os.environ.get("KP_FREE_SEARCH") == "1"
     load_env(a.env)
-    if a.cmd in ("search-accounts", "search-videos", "account-videos"):
+    if a.cmd in ("search-accounts", "search-videos", "similar", "account-videos"):
         need_platform(a)
     try:
         a.fn(a)
