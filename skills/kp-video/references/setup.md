@@ -6,10 +6,10 @@
 
 ## Установка
 Одна команда ставит всё: программы, скилл для найденных агентов, общие технологии, и в конце печатает ссылку на гайд. Python, Node.js и ffmpeg заранее не нужны, права администратора и пароль от компьютера — тоже: команда кладёт свои копии в `~/.kp-video/` (Windows: `%USERPROFILE%\.kp-video\`), если их нет в системе.
-- Windows — PowerShell (Пуск → «PowerShell»): `irm https://raw.githubusercontent.com/nikita98/kp-skills/main/install.ps1 | iex`
-- macOS — «Терминал»: `curl -fsSL https://raw.githubusercontent.com/nikita98/kp-skills/main/install.sh | bash`
+- Windows — PowerShell (Пуск → «PowerShell»): `$env:KP_SKILLS_REF='claude/kp-video-4.0'; irm https://raw.githubusercontent.com/nikita98/kp-skills/claude/kp-video-4.0/install.ps1 | iex`
+- macOS — «Терминал»: `curl -fsSL https://raw.githubusercontent.com/nikita98/kp-skills/claude/kp-video-4.0/install.sh | KP_SKILLS_REF=claude/kp-video-4.0 bash`
 
-Не хватает программы — запусти ту же команду ещё раз (она же обновляет скилл). Ниже — что ставится и как поставить вручную.
+Не хватает программы или не найден сам Python — запусти ту же команду ещё раз сам (она же обновляет скилл), затем попроси пользователя перезапустить агента: открытый агент не видит новые программы (`start.md`, «Настройка», шаг 2). Ниже — что ставится и как поставить вручную.
 
 ## Программы
 
