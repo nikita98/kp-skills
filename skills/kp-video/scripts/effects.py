@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Проверка готовых эффектов раскадровки (поле "effects" сцены, references/effects.md) до маски и рендера.
+"""Библиотека готовых эффектов: пометки и проверка раскадровки (поле "effects" сцены, references/effects.md) до маски и рендера.
 
   python scripts/effects.py --folder <папка ролика>
+  python scripts/effects.py --list            эффекты, пометки «на человеке» / «в графике», параметры
 
 Читает storyboard/storyboard.json и audio/words.json. Печатает каждый эффект: время и слова, на которых он стоит.
-ОШИБКА — эффект не нарисуется или выйдет не тем: имя, параметры, индексы слов, нет человека в кадре.
+ОШИБКА — эффект не нарисуется или выйдет не тем: имя, параметры, индексы слов, сцена не подходит под пометку.
 СОВЕТ — ритм и читаемость: эффекты один за другим, слишком часто, слишком коротко, длинный текст.
 mask.py запускает эту же проверку сам и на ошибках останавливается.
 
@@ -20,18 +21,19 @@ from pathlib import Path
 BEHIND = {"text-behind", "orbit"}  # drawn between the room and the person, the same list as in sync-video.mjs
 FULL_LAYOUTS = (None, "full", "background")
 COMMON = {"name", "at_word", "at", "to_word", "to"}
-# name: required parameters (one of a tuple is enough), other parameters, shortest readable time in seconds
+PERSON, GRAPHIC = "на человеке", "в графике"  # the marks: over the person full frame / in a full-screen scene without the person
+BOTH = (PERSON, GRAPHIC)
+# name: marks, required parameters (one of a tuple is enough), other parameters, shortest readable time in seconds
 EFFECTS = {
-    "punch-in": ([], {"zoom", "hold"}, 0.6),
-    "text-behind": (["text"], {"kicker", "overlap", "width", "dim", "color"}, 2.0),
-    "title": (["text"], {"line_words", "align", "color", "position"}, 1.5),
-    "graph": (["value"], {"from", "label", "prefix", "suffix", "decimals", "land_word", "points", "position", "color"}, 1.8),
-    "checklist": (["items"], {"title", "position", "color"}, 2.5),
-    "phone": ([("messages", "asset")], {"title", "side", "zoom", "trim"}, 2.5),
-    "orbit": (["images"], {"size", "speed"}, 3.0),
-    "comment": (["text"], {"title", "author", "hint", "type_time", "position", "color"}, 3.0),
+    "punch-in": ((PERSON,), [], {"zoom", "hold"}, 0.6),
+    "text-behind": ((PERSON,), ["text"], {"kicker", "overlap", "width", "dim", "color"}, 2.0),
+    "title": (BOTH, ["text"], {"line_words", "align", "color", "position"}, 1.5),
+    "graph": (BOTH, ["value"], {"from", "label", "prefix", "suffix", "decimals", "land_word", "points", "position", "color"}, 1.8),
+    "checklist": (BOTH, ["items"], {"title", "position", "color"}, 2.5),
+    "phone": (BOTH, [("messages", "asset")], {"title", "side", "zoom", "trim"}, 2.5),
+    "orbit": (BOTH, ["images"], {"text", "size", "speed"}, 3.0),
+    "comment": (BOTH, ["text"], {"title", "author", "hint", "type_time", "position", "color"}, 3.0),
 }
-NEEDS_PERSON = BEHIND | {"punch-in", "phone"}
 GAP = 1.5      # seconds of ordinary video between two effects
 EVERY = 7.0    # one effect per this many seconds of the video, not more often
 SAME_MAX = 2
@@ -61,7 +63,7 @@ def check(sb: dict, words: list) -> tuple[list[str], list[str], list[str]]:
             if name not in EFFECTS:
                 errors.append(f"{where}: такого эффекта нет, есть {', '.join(EFFECTS)}")
                 continue
-            required, extra, shortest = EFFECTS[name]
+            marks, required, extra, shortest = EFFECTS[name]
             flat = set()
             for r in required:
                 options = r if isinstance(r, tuple) else (r,)
@@ -89,7 +91,8 @@ def check(sb: dict, words: list) -> tuple[list[str], list[str], list[str]]:
             if b - a < shortest - 0.05:
                 advice.append(f"{where}: на экране {b - a:.1f} с, нужно от {shortest:g} с")
             said = " ".join(w["text"] for w in words if w["start"] >= a - 0.05 and w["start"] < b)
-            report.append(f"  {a:6.2f}–{b:.2f} с  {name:<12} {sid}: «{said[:70]}{'…' if len(said) > 70 else ''}»")
+            person = (s.get("shot") in ("avatar", "overlay") or bool(s.get("avatar"))) and s.get("avatar_layout") != "hidden"
+            report.append(f"  {a:6.2f}–{b:.2f} с  {name:<12} {PERSON if person else GRAPHIC:<11} {sid}: «{said[:70]}{'…' if len(said) > 70 else ''}»")
             placed.append((a, b, name, sid))
 
             def inside(i, what):
@@ -97,13 +100,17 @@ def check(sb: dict, words: list) -> tuple[list[str], list[str], list[str]]:
                 if w and not a - 0.05 <= w["start"] < b:
                     errors.append(f"{where}: {what} на слове {i} «{w['text']}» ({w['start']:.2f} с) — вне эффекта {a:.2f}–{b:.2f} с")
 
-            person = s.get("shot") in ("avatar", "overlay") and s.get("avatar_layout") != "hidden"
-            if name in NEEDS_PERSON and not person:
-                errors.append(f"{where}: нужен человек в кадре (shot avatar или overlay)")
-            elif name in BEHIND | {"phone"} and s.get("avatar_layout") not in FULL_LAYOUTS:
-                errors.append(f"{where}: нужен человек во весь кадр (avatar_layout full или background), а стоит {s['avatar_layout']}")
+            layout = s.get("avatar_layout")
+            if not person and GRAPHIC not in marks:
+                errors.append(f"{where}: эффект только «{PERSON}», а в сцене человека нет (нужен shot avatar или overlay)")
+            elif person and (name in BEHIND | {"punch-in", "phone"} or layout in ("circle", "card")) and layout not in FULL_LAYOUTS:
+                errors.append(f"{where}: нужен человек во весь кадр (avatar_layout full или background) или сцена без него, а стоит {layout}")
+            if name == "orbit" and person and fx.get("text"):
+                advice.append(f"{where}: text рисуется только в сцене без человека")
             if name in BEHIND and s.get("captions") is not False:
                 advice.append(f"{where}: поставь сцене \"captions\": false — субтитры спорят с эффектом")
+            if name == "phone" and not person and s.get("captions") is not False:
+                advice.append(f"{where}: поставь сцене \"captions\": false — телефон станет крупнее, текст и так в нём")
             if name != "punch-in" and s.get("on_screen"):
                 advice.append(f"{where}: у сцены есть on_screen — тексты лягут друг на друга")
 
@@ -158,6 +165,15 @@ def check(sb: dict, words: list) -> tuple[list[str], list[str], list[str]]:
     return errors, advice, report
 
 
+def catalogue() -> str:
+    """The library with marks, for --list."""
+    out = []
+    for name, (marks, required, extra, shortest) in EFFECTS.items():
+        need = ", ".join(" или ".join(r) if isinstance(r, tuple) else r for r in required) or "—"
+        out.append(f"{name:<12} {' + '.join(marks):<24} от {shortest:g} с; обязательно: {need}; ещё: {', '.join(sorted(extra))}")
+    return "\n".join(out)
+
+
 def load(folder: Path) -> tuple[dict, list]:
     sb = json.loads((folder / "storyboard/storyboard.json").read_text(encoding="utf-8-sig"))
     path = folder / "audio/words.json"
@@ -170,8 +186,14 @@ def main() -> int:
         if hasattr(s, "reconfigure"):
             s.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--folder", type=Path, required=True, help="папка ролика")
+    ap.add_argument("--folder", type=Path, help="папка ролика")
+    ap.add_argument("--list", action="store_true", help="показать библиотеку с пометками")
     a = ap.parse_args()
+    if a.list:
+        print(catalogue())
+        return 0
+    if not a.folder:
+        ap.error("нужен --folder или --list")
     try:
         errors, advice, report = check(*load(a.folder))
     except (OSError, ValueError, KeyError) as e:

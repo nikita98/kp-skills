@@ -25,14 +25,14 @@ const Card: React.FC<{c: FxCtx}> = ({c}) => {
   const liked = c.t >= send + 0.7;
   const like = ease(c.t, send + 0.7, 0.3, Easing.out(Easing.back(2.5)));
   const band = freeBand(c, 360);
-  const H = Math.min(420, Math.max(330, band.height));
+  const H = Math.min(band.graphic ? 480 : 420, Math.max(330, band.height));
   const W = SAFE_BOX.width;
   const pad = 36;
   const accent = color(str(c, 'color') || undefined, 'accent');
   const light = color('light');
   const size = Math.min(76, ((W - pad * 2 - 200) / width100(text, fonts.display, 700)) * 100);
   return (
-    <Panel c={c} left={SAFE.left} top={band.top + Math.max(0, (band.height - H) * 0.7)} width={W} height={H}>
+    <Panel c={c} left={SAFE.left} top={band.top + Math.max(0, (band.height - H) * (band.graphic ? 0.5 : 0.7))} width={W} height={H}>
       <div style={{position: 'absolute', left: 0, right: 0, top: 24, textAlign: 'center', fontFamily: fonts.body, fontWeight: 600, fontSize: 34, lineHeight: '44px', color: withAlpha(light, 0.8)}}>
         {str(c, 'title', 'Комментарии')}
       </div>

@@ -1,4 +1,4 @@
-// title: big lines over the head, the *marked* line is larger and in the accent color. Lines come into focus one by one.
+// title: big lines over the head or in the middle of a graphic scene, the *marked* line is larger and in the accent color. Lines come into focus one by one.
 import React from 'react';
 import {Easing} from 'remotion';
 import {SAFE, SAFE_BOX} from '../lib/kit';
@@ -12,20 +12,20 @@ const Lines: React.FC<{c: FxCtx}> = ({c}) => {
   const font = fonts.display;
   const weight = 700;
   const band = freeBand(c, 260);
-  const gap = 34;
+  const gap = band.graphic ? 46 : 34;
   const start = c.scene.start + c.sceneOffset;
   const words = Array.isArray(c.fx.line_words) ? (c.fx.line_words as unknown[]) : [];
   const lines = raw.map((l, i) => {
     const accent = /^\*.*\*$/.test(l);
     const text = (accent ? l.slice(1, -1) : l).toUpperCase();
-    const size = Math.min(accent ? 330 : 128, (SAFE_BOX.width / width100(text, font, weight)) * 100);
+    const size = Math.min(accent ? 330 : band.graphic ? 170 : 128, (SAFE_BOX.width / width100(text, font, weight)) * 100);
     const w = typeof words[i] === 'number' ? data.words[words[i] as number] : undefined;
     return {text, accent, size, cap: size * capHeight(text, font, weight), at: w ? Math.max(0, w.start - start) : i * 0.18};
   });
   const total = lines.reduce((s, l) => s + l.cap, 0) + gap * (lines.length - 1);
   const fit = Math.min(1, (band.height - 10) / total);
   const out = ease(c.t, c.d - 0.22, 0.22, Easing.in(Easing.cubic));
-  let y = band.top + Math.max(0, (band.height - total * fit) * num(c, 'align', 0.75));
+  let y = band.top + Math.max(0, (band.height - total * fit) * num(c, 'align', band.graphic ? 0.5 : 0.75));
   return (
     <div style={{position: 'absolute', inset: 0, opacity: 1 - out, transform: `translateY(${-out * 120}px)`}}>
       {lines.map((l, i) => {

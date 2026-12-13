@@ -4,7 +4,7 @@ description: "Короткие вертикальные ролики экспе�
 license: Proprietary
 compatibility: ИИ-агент с доступом к файлам и командной строке (Claude Code, Codex, OpenCode и др.), Python 3.10+, Node 20+, ffmpeg (ставит команда установки); для режима аватара — коннектор HeyGen (MCP, вход через браузер, кредиты подписки) с клоном голоса и аватаром (не нужен, если человек снимает себя сам); ключ ScrapeCreators для исследования (без него — бесплатный поиск только по YouTube); для публикации — Buffer (бесплатно, до 3 каналов) или SmmBox (платно, много аккаунтов). Ключи пользователь вставляет в файл ~/.kp-video/keys.env (scripts/keys.py --open открывает его в Блокноте). Гайд для пользователя — https://claude.ai/artifact/UCdZb1jGJQ2xXNJzzA5GuF.
 metadata:
-  version: "4.6.1" # Перед поиском агент спрашивает и свои аккаунты пользователя. Скачивание роликов без входа в соцсети: competitors.py download, Instagram по прямым ссылкам. Цены не сверяются. Эффекты выбираются в раскадровке своей записи, проверка scripts/effects.py. Библиотека из 8 готовых эффектов (поле effects у сцены, references/effects.md, scripts/mask.py): наезд, слово за головой, титр, график, чек-лист, телефон, карточки по орбите, комментарий.
+  version: "4.7.0" # Библиотека готовых эффектов с пометками «на человеке» и «в графике»: агент сам выбирает эффект и место, в полноэкранных сценах эффекты работают и в режиме аватара (references/effects.md, scripts/effects.py --list, тест scripts/test_effects.py). Перед поиском агент спрашивает и свои аккаунты пользователя. Скачивание роликов без входа в соцсети.
 ---
 # kp-video — короткие ролики эксперта
 
@@ -41,7 +41,7 @@ metadata:
 | Банк идей и выбор | `references/ideas-script.md` | A |
 | Сценарий | `references/ideas-script.md` | B |
 | Голос и человек в кадре | файл режима | C |
-| Раскадровка и материалы | `references/storyboard.md`; своя запись — ещё `references/effects.md` | — |
+| Раскадровка и материалы | `references/storyboard.md`, `references/effects.md` | — |
 | Моушн-дизайн и монтаж: тест 8–12 с | `references/style.md`, `references/effects.md`, `references/edit.md` | D |
 | Полный рендер, проверка, выдача | `references/edit.md`, `references/deliver.md` | E |
 | Публикация — по желанию | `references/publish.md` | F |

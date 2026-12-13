@@ -306,9 +306,9 @@ def main() -> int:
     for s in scenes:
         seg = segs.get(s.get("avatar"))
         if not seg or s.get("avatar_layout") == "hidden":
-            if any(e.get("name") in BEHIND for e in s["effects"]):
+            if s.get("shot") in ("avatar", "overlay") and s.get("avatar_layout") != "hidden" and any(e.get("name") in BEHIND for e in s["effects"]):
                 die(f"сцена {s['id']}: эффекту за человеком нужен человек в кадре (avatar и segments.json)")
-            print(f"{s['id']}: человека нет, пропуск")
+            print(f"{s['id']}: человека нет, маска не нужна")
             continue
         if scene_job(a.folder, s, seg, float(sb.get("fps") or 30), a.force)["face_found"] < 0.5:
             weak.append(s["id"])

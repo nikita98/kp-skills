@@ -26,15 +26,15 @@ const Card: React.FC<{c: FxCtx}> = ({c}) => {
   const head = title ? 84 : 0;
   const frame = 2 * pad - 10;
   const band = freeBand(c, frame + head + 76 * items.length);
-  const H = Math.min(band.height, frame + head + items.length * 96);
+  const H = Math.min(band.height, frame + head + items.length * (band.graphic ? 132 : 96));
   const row = (H - frame - head) / items.length;
-  const box = Math.min(60, row * 0.68);
+  const box = Math.min(band.graphic ? 76 : 60, row * 0.68);
   const longest = Math.max(...items.map((i) => width100(i.text, fonts.body, 600)));
-  const size = Math.min(50, row * 0.56, ((W - pad * 2 - box - 28) / longest) * 100);
+  const size = Math.min(band.graphic ? 62 : 50, row * 0.56, ((W - pad * 2 - box - 28) / longest) * 100);
   const accent = color(str(c, 'color') || undefined, 'accent');
   const light = color('light');
   return (
-    <Panel c={c} left={SAFE.left} top={band.top + Math.max(0, (band.height - H) * 0.7)} width={W} height={H}>
+    <Panel c={c} left={SAFE.left} top={band.top + Math.max(0, (band.height - H) * (band.graphic ? 0.5 : 0.7))} width={W} height={H}>
       <div style={{position: 'absolute', left: pad, right: pad, top: pad - 5}}>
         {title ? (
           <div

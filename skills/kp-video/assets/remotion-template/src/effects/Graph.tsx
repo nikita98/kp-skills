@@ -46,7 +46,7 @@ const Card: React.FC<{c: FxCtx}> = ({c}) => {
   const landed = c.t >= run;
 
   const band = freeBand(c, 380);
-  const H = Math.min(470, Math.max(300, band.height));
+  const H = Math.min(band.graphic ? 640 : 470, Math.max(300, band.height));
   const W = SAFE_BOX.width;
   const top = band.top + Math.max(0, (band.height - H) / 2);
   const pad = 40;
@@ -106,7 +106,7 @@ const Card: React.FC<{c: FxCtx}> = ({c}) => {
           {shown}
         </div>
         {label ? (
-          <div style={{fontFamily: fonts.body, fontWeight: 600, fontSize: 38, lineHeight: 1.2, marginTop: 8, color: withAlpha(color('light'), 0.85)}}>{label}</div>
+          <div style={{fontFamily: fonts.body, fontWeight: 600, fontSize: band.graphic ? 44 : 38, lineHeight: 1.2, marginTop: 8, color: withAlpha(color('light'), 0.85)}}>{label}</div>
         ) : null}
       </div>
     </Panel>

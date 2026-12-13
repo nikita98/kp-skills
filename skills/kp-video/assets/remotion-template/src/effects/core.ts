@@ -83,8 +83,29 @@ export const averageFace = (video: VideoCtx, scene: Scene, from: number, to: num
   return {x: avg('x'), y: avg('y'), w: avg('w'), top: avg('top'), chin: avg('chin')};
 };
 
-// Free band for a panel: above the head if it is tall enough, else under the chin (over the captions).
-export const freeBand = (c: FxCtx, need: number): {top: number; height: number} => {
+// Where the person of the scene is: the whole frame, a part of it (bottom, circle, card), or not in the scene.
+export const personIn = (c: FxCtx): 'full' | 'part' | null => {
+  if (!c.scene.avatar || !c.video.data.segments.some((s) => s.id === c.scene.avatar)) return null;
+  const layout = c.scene.avatar_layout ?? c.video.data.kit.avatar.layout ?? 'full';
+  return layout === 'hidden' ? null : layout === 'full' || layout === 'background' ? 'full' : 'part';
+};
+
+// Room for graphics in a scene without the person around: the safe zone down to the captions.
+export const graphicBand = (c: FxCtx): {top: number; height: number} => {
+  if (personIn(c) === 'part') return {top: SAFE.top, height: 480}; // over the avatar window (layout "bottom") and its captions
+  const captions = c.scene.captions !== false && c.video.data.kit.captions.enabled !== false && c.video.data.storyboard.voice !== 'none';
+  return {top: SAFE.top, height: HEIGHT - SAFE.bottom - (captions ? 240 : 0) - SAFE.top};
+};
+
+// Free band for a panel. Over the person: above the head if it is tall enough, else under the chin (over the captions).
+// "graphic" - no person full frame: the panel is larger and stands in the middle of the band.
+export type Band = {top: number; height: number; graphic: boolean};
+export const freeBand = (c: FxCtx, need: number): Band => {
+  if (personIn(c) !== 'full') return {...graphicBand(c), graphic: true};
+  return {...bandAtHead(c, need), graphic: false};
+};
+
+const bandAtHead = (c: FxCtx, need: number): {top: number; height: number} => {
   const above = {top: SAFE.top, height: (c.faceAvg?.top ?? SAFE.top + 560) - 30 - SAFE.top};
   const belowTop = (c.faceAvg?.chin ?? 0) + 40;
   const below = {top: belowTop, height: HEIGHT - SAFE.bottom - 240 - belowTop};

@@ -1,9 +1,10 @@
-// phone: the shot moves aside and a phone swings in next to the face: a chat that fills up, a screenshot or a screen recording.
+// phone: a chat that fills up, a screenshot or a screen recording. Over the person the shot moves aside and the phone swings in
+// next to the face; in a graphic scene it rises to the middle.
 import React from 'react';
 import {Easing, Img, OffthreadVideo} from 'remotion';
-import {HEIGHT, SAFE, WIDTH} from '../lib/kit';
+import {HEIGHT, SAFE, SAFE_BOX, WIDTH} from '../lib/kit';
 import {assetPath} from '../lib/load';
-import {ease, num, str} from './core';
+import {ease, graphicBand, num, personIn, str} from './core';
 import type {EffectDef, FxCtx} from './core';
 
 type Message = {text: string; me?: boolean; at_word?: number; at?: number};
@@ -94,9 +95,17 @@ const Device: React.FC<{c: FxCtx}> = ({c}) => {
   const left = right ? WIDTH - SAFE.right - W + 40 : SAFE.left - 10;
   // the lower edge stays over the captions
   const top = Math.min(HEIGHT - SAFE.bottom - 190 - H, Math.max(SAFE.top, (c.faceAvg?.y ?? 800) - H * 0.62));
+  const alone = personIn(c) !== 'full';
+  const band = graphicBand(c);
+  const place: React.CSSProperties = alone
+    ? {left: SAFE.left + (SAFE_BOX.width - W) / 2, top: band.top + (band.height - H) / 2, transform: `scale(${band.height / H})`}
+    : {left, top};
+  const move = alone
+    ? `translateY(${(1 - k) * 1100 + out * 1300 + float}px) rotateX(${(1 - k) * 35}deg) rotateY(${-dir * (9 - 5 * Math.min(1, c.t / c.d))}deg)`
+    : `translate(${dir * (1 - k + out) * 620}px, ${float}px) rotateY(${-dir * (14 + (1 - k) * 50)}deg) rotateZ(${dir * 2.5}deg)`;
   const fill: React.CSSProperties = {position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover'};
   return (
-    <div style={{position: 'absolute', left, top, width: W, height: H, perspective: 1800}}>
+    <div style={{position: 'absolute', ...place, width: W, height: H, perspective: 1800}}>
       <div
         style={{
           position: 'absolute',
@@ -104,7 +113,7 @@ const Device: React.FC<{c: FxCtx}> = ({c}) => {
           borderRadius: 62,
           background: 'linear-gradient(145deg,#4a4a4f,#151517 30%,#0b0b0c 70%,#3a3a3f)',
           boxShadow: `${-dir * 30}px 50px 90px rgba(0,0,0,.55)`,
-          transform: `translate(${dir * (1 - k + out) * 620}px, ${float}px) rotateY(${-dir * (14 + (1 - k) * 50)}deg) rotateZ(${dir * 2.5}deg)`,
+          transform: move,
         }}
       >
         <div style={{position: 'absolute', inset: 13, borderRadius: 50, overflow: 'hidden', background: '#000'}}>
