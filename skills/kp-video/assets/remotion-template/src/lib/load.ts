@@ -11,6 +11,7 @@ import type {
   RegistryEntry,
   Segment,
   Storyboard,
+  Track,
   VideoData,
   VideoProps,
   WordsFile,
@@ -72,6 +73,16 @@ export const loadVideoData = async (videoId: string): Promise<VideoData> => {
   const kit = mergeKit(brand.kit, entry?.kit);
   const meta = metaFile ?? {};
 
+  // Face path and cut-out of the scenes with effects (scripts/mask.py); sync checks that the needed ones exist.
+  const tracks: Record<string, Track> = {};
+  await Promise.all(
+    (storyboard.scenes ?? [])
+      .filter((s) => s.effects?.length && meta.tracks?.includes(s.id))
+      .map(async (s) => {
+        tracks[s.id] = (await fetchJson<Track>(v(`mask/${s.id}.json`), `mask/${s.id}.json`, hint))!;
+      }),
+  );
+
   const lastScene = Math.max(0, ...(storyboard.scenes ?? []).map((s) => s.end));
   const voiceDuration = noVoice
     ? lastScene
@@ -86,6 +97,7 @@ export const loadVideoData = async (videoId: string): Promise<VideoData> => {
     segments: segmentsFile ?? [],
     storyboard: {...storyboard, scenes: storyboard.scenes ?? []},
     assets: assetsFile ?? [],
+    tracks,
     brand,
     kit,
     meta,

@@ -1,12 +1,12 @@
 // Main composition: one per video in videos.json.
 // Timeline: [intro] [voice.wav: scenes, avatar, captions, sfx] [outro]; music spans all.
-// Layers bottom to top: background, scenes (Back), avatar, scenes (Front),
+// Layers bottom to top: background, scenes (Back), avatar (with effects behind the person), scenes (Front), effects,
 // brand transitions, author tag, captions, intro/outro, safe zone guides.
 import React from 'react';
 import {AbsoluteFill, getRemotionEnvironment, Sequence, useVideoConfig} from 'remotion';
 import {VideoProvider, useVideo} from './lib/context';
 import {useBrandFonts} from './lib/fonts';
-import {AvatarLayer} from './layers/Avatar';
+import {EffectsFront, PersonWithEffects} from './layers/Effects';
 import {CaptionsLayer} from './layers/Captions';
 import {MusicTrack, SfxTracks, VoiceTrack} from './layers/Sound';
 import {SafeZoneOverlay} from './layers/SafeZone';
@@ -68,8 +68,9 @@ const Timeline: React.FC<{showSafeZone: boolean; audioOnly: boolean}> = ({showSa
         {audioOnly ? null : (
           <>
             <ScenesLayer part="Back" />
-            <AvatarLayer />
+            <PersonWithEffects />
             <ScenesLayer part="Front" />
+            <EffectsFront />
           </>
         )}
         <TransitionsLayer />
@@ -105,7 +106,7 @@ export const useShowSafeZone = (prop: boolean | undefined): boolean =>
 export const VideoComposition: React.FC<VideoProps> = ({data, showSafeZone, audioOnly}) => {
   const fonts = useBrandFonts(data?.brand);
   const show = useShowSafeZone(showSafeZone);
-  if (!data) return null;
+  if (!data || !fonts) return null;
   return (
     <VideoProvider data={data} fonts={fonts}>
       <Timeline showSafeZone={show && !audioOnly} audioOnly={audioOnly === true} />

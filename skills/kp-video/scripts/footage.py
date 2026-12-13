@@ -213,7 +213,7 @@ def cmd_search_images(a) -> int:
     for n in notes:
         print(f"  ! {n}")
     if not found:
-        print("Ничего не найдено: ищи веб-поиском или в браузере агента и скачай по ссылке на страницу или файл "
+        print("Ничего не найдено: ищи веб-поиском и скачай по ссылке на страницу или файл "
               "(footage.py image --url …).")
     if a.folder:
         p = a.folder / "assets" / "footage_candidates.json"
@@ -310,6 +310,22 @@ def ytdlp(args: list[str], capture: bool = False) -> subprocess.CompletedProcess
     if capture:
         return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     return subprocess.run(cmd)
+
+
+def bot_check(stderr: str) -> bool:
+    low = (stderr or "").lower()
+    return "not a bot" in low or "sign in" in low
+
+
+def ytdlp_retry(args: list[str]) -> subprocess.CompletedProcess:
+    """YouTube sometimes asks to confirm you are not a bot and lets the next request through: wait and repeat."""
+    for wait in (20, 60, 0):
+        r = ytdlp(args, capture=True)
+        if r.returncode == 0 or not wait or not bot_check(r.stderr):
+            return r
+        print(f"YouTube просит подтвердить, что это не робот: повторю через {wait} с.", flush=True)
+        time.sleep(wait)
+    return r
 
 
 def yt_api_key() -> str:
@@ -427,15 +443,11 @@ def short_err(stderr: str) -> str:
     return m.split(". Use --cookies")[0].split(" See  http")[0][:200]
 
 
-def ytdlp_advice(stderr: str, cookies: str | None) -> str:
+def ytdlp_advice(stderr: str) -> str:
     """What to do about a yt-dlp failure, by its message."""
     low = stderr.lower()
-    if "not a bot" in low or "sign in" in low or "login" in low or "private" in low:
-        if not cookies:
-            return ("площадка просит вход. Повтори с --cookies firefox:kp-agent (браузер агента, где пользователь вошёл "
-                    "в YouTube и соцсети — references/setup.md, «Вход в соцсети») или возьми тот же ролик с другой "
-                    "площадки: find-videos --site dailymotion")
-        return "вход не помог: возьми тот же ролик с другой площадки (find-videos --site dailymotion) или другой ролик"
+    if bot_check(stderr) or "login" in low or "private" in low:
+        return "площадка не отдаёт ролик без входа: возьми другой ролик или другую площадку (find-videos --site dailymotion)"
     if "blocked" in low or "not available in your country" in low or "geo" in low:
         return "ролик закрыт для этой страны или адреса: включи VPN или возьми ролик с другой площадки"
     if "unavailable" in low or "removed" in low or "404" in low:
@@ -443,7 +455,7 @@ def ytdlp_advice(stderr: str, cookies: str | None) -> str:
     return "возьми другой ролик из find-videos; если ошибка у всех роликов — обнови yt-dlp: python shared.py yt-dlp -U"
 
 
-def source_for(folder: Path, url: str, cookies: str | None, allow_long: bool) -> tuple[Path, dict]:
+def source_for(folder: Path, url: str, allow_long: bool) -> tuple[Path, dict]:
     """The whole video in assets/sources/<extractor>_<id>.mp4, downloaded once (yt-dlp's own downloader)."""
     src_dir = folder / "assets" / "sources"
     src_dir.mkdir(parents=True, exist_ok=True)
@@ -451,10 +463,10 @@ def source_for(folder: Path, url: str, cookies: str | None, allow_long: bool) ->
     idx = json.loads(index.read_text(encoding="utf-8")) if index.is_file() else {}
     if url in idx and (src_dir / idx[url]["file"]).is_file():
         return src_dir / idx[url]["file"], idx[url]
-    base = ["--no-playlist"] + (["--cookies-from-browser", cookies] if cookies else [])
-    r = ytdlp(base + ["-J", url], capture=True)
+    base = ["--no-playlist"]
+    r = ytdlp_retry(base + ["-J", url])
     if r.returncode != 0:
-        die(f"yt-dlp не открыл ролик ({short_err(r.stderr)}) — " + ytdlp_advice(r.stderr or "", cookies))
+        die(f"yt-dlp не открыл ролик ({short_err(r.stderr)}) — " + ytdlp_advice(r.stderr or ""))
     info = json.loads(r.stdout)
     dur = float(info.get("duration") or 0)
     if dur > LONG_S and not allow_long:
@@ -464,10 +476,10 @@ def source_for(folder: Path, url: str, cookies: str | None, allow_long: bool) ->
     out = src_dir / f"{key}.mp4"
     if not out.is_file():
         print(f"Скачиваю «{(info.get('title') or '')[:60]}» ({dur:.0f} с) в {out.relative_to(folder)}…", flush=True)
-        r = ytdlp(base + ["-S", "res:1080,vcodec:h264,ext:mp4:m4a", "--merge-output-format", "mp4", "--no-progress",
-                          "-o", str(src_dir / f"{key}.%(ext)s"), url], capture=True)
+        r = ytdlp_retry(base + ["-S", "res:1080,vcodec:h264,ext:mp4:m4a", "--merge-output-format", "mp4", "--no-progress",
+                          "-o", str(src_dir / f"{key}.%(ext)s"), url])
         if r.returncode != 0 or not out.is_file():
-            die(f"yt-dlp не скачал ролик ({short_err(r.stderr)}) — " + ytdlp_advice(r.stderr or "", cookies))
+            die(f"yt-dlp не скачал ролик ({short_err(r.stderr)}) — " + ytdlp_advice(r.stderr or ""))
     meta = {"file": out.name, "url": url, "title": info.get("title"), "channel": info.get("channel") or info.get("uploader"),
             "views": info.get("view_count"), "duration": round(probe_duration(out) or dur, 3),
             "width": info.get("width"), "height": info.get("height")}
@@ -499,7 +511,7 @@ def cut_text(c: list[float]) -> str:
 def cmd_fetch(a) -> int:
     if not shutil.which("ffmpeg"):
         die("нет ffmpeg (references/setup.md)")
-    src, meta = source_for(a.folder, a.url, a.cookies, a.long)
+    src, meta = source_for(a.folder, a.url, a.long)
     dur = meta["duration"] or probe_duration(src)
     t0 = seconds(a.start) if a.start else 0.0
     t1 = min(seconds(a.end), dur) if a.end else dur
@@ -551,7 +563,7 @@ def cmd_clip(a) -> int:
     if dup := find_record(a.folder, rec0):
         print(f"Уже есть: {dup['id']} {dup['file']}")
         return 0
-    src, meta = source_for(a.folder, a.url, a.cookies, a.long)
+    src, meta = source_for(a.folder, a.url, a.long)
     if t0 >= meta["duration"]:
         die(f"--from {t0:g} с за концом ролика ({meta['duration']:g} с)")
     t1 = min(t1, meta["duration"])
@@ -599,13 +611,12 @@ def main() -> int:
     p = sub.add_parser("find-videos", help="поиск роликов: YouTube (API по ключу или yt-dlp без ключа) или Dailymotion")
     p.add_argument("--query", required=True); p.add_argument("--limit", type=int, default=10)
     p.add_argument("--site", choices=["youtube", "dailymotion"], default="youtube",
-                   help="dailymotion — если YouTube не даёт скачать (просит вход)")
+                   help="dailymotion — если YouTube не даёт скачать")
     p.add_argument("--folder", type=Path); p.set_defaults(fn=cmd_find_videos)
     for name, fn, h in (("fetch", cmd_fetch, "скачать ролик целиком и сделать лист кадров для выбора момента"),
                         ("clip", cmd_clip, "вырезать фрагмент ролика в assets/clips/")):
         p = sub.add_parser(name, help=h)
         p.add_argument("--folder", required=True, type=Path); p.add_argument("--url", required=True)
-        p.add_argument("--cookies", help="браузер для входа, например firefox:kp-agent")
         p.add_argument("--long", action="store_true", help=f"разрешить ролик длиннее {LONG_S // 60} мин")
         p.add_argument("--from", dest="start", required=name == "clip",
                        help="начало, с или м:с" + ("" if name == "clip" else " — лист кадров только этого отрезка"))

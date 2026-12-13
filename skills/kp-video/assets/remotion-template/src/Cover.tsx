@@ -83,7 +83,7 @@ const CoverLayout: React.FC<{showSafeZone: boolean}> = ({showSafeZone}) => {
 export const CoverComposition: React.FC<VideoProps> = ({data, showSafeZone}) => {
   const fonts = useBrandFonts(data?.brand);
   const show = useShowSafeZone(showSafeZone);
-  if (!data) return null;
+  if (!data || !fonts) return null;
   return (
     <VideoProvider data={data} fonts={fonts}>
       <CoverLayout showSafeZone={show} />

@@ -78,12 +78,14 @@ const stackFor = (brand: Brand | undefined): FontStack => {
   return out;
 };
 
-// Blocks rendering until all brand fonts are loaded; returns CSS font-family stacks.
-export const useBrandFonts = (brand: Brand | undefined): FontStack => {
+// Blocks rendering until all brand fonts are loaded; returns CSS font-family stacks, null while loading
+// (text is measured during render, so nothing may be mounted with a fallback font).
+export const useBrandFonts = (brand: Brand | undefined): FontStack | null => {
+  const [ready, setReady] = useState(false);
   const [handle] = useState(() => delayRender('Loading brand fonts', {timeoutInMilliseconds: 60000}));
   useEffect(() => {
     if (!brand) {
-      continueRender(handle);
+      setReady(true);
       return;
     }
     const jobs = (Object.keys(FALLBACK) as FontRole[])
@@ -94,8 +96,12 @@ export const useBrandFonts = (brand: Brand | undefined): FontStack => {
           : loadGoogleFont(brand.fonts[role], brand.font_weights?.[role] ?? DEFAULT_WEIGHTS[role]),
       );
     Promise.all(jobs)
-      .then(() => continueRender(handle))
+      .then(() => setReady(true))
       .catch((err) => cancelRender(err));
-  }, [brand, handle]);
-  return stackFor(brand);
+  }, [brand]);
+  // Released after the tree with the loaded fonts is mounted.
+  useEffect(() => {
+    if (ready) continueRender(handle);
+  }, [ready, handle]);
+  return ready ? stackFor(brand) : null;
 };

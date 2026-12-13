@@ -2,7 +2,7 @@
 """Shared tools of kp-video: installed ONCE per computer, used by every project.
 
 Projects and videos stay in their own folders; heavy tools do not:
-  ~/.kp-video/venv/                 one Python environment: mediapipe (lip-sync), faster-whisper (speech to text),
+  ~/.kp-video/venv/                 one Python environment: mediapipe (lip-sync, effect masks), faster-whisper (speech to text),
                                     yt-dlp (competitors' videos)
   ~/.kp-video/remotion/<hash>/      one Remotion install (node_modules ~300 MB + Chrome ~130 MB) per set of versions
                                     of assets/remotion-template/package.json; <project>/remotion/node_modules is a

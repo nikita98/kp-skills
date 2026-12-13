@@ -9,7 +9,7 @@
 // --no-measure skip ffmpeg loudness measurement
 //
 // Copies (same relative paths): audio/voice.wav, audio/words.json, audio/captions.json,
-// avatar/segments.json + clips, storyboard/storyboard.json, assets/ (all files).
+// avatar/segments.json + clips, storyboard/storyboard.json, assets/ (all files), mask/ of scenes with effects.
 // Storyboard "voice": "none" (music and on-screen text only): no audio/voice.wav and words.json needed.
 // Brand: brand.json, its logo and kit sounds -> public/_brand/ (paths rewritten to file names).
 // Writes public/<video_id>/meta.json: voice duration, clip sizes, loudness (LUFS) of audio files.
@@ -190,9 +190,40 @@ for (const sc of storyboard?.scenes ?? []) {
     needed.add(assetFile(m));
   }
 }
+for (const fx of (storyboard?.scenes ?? []).flatMap((sc) => sc.effects ?? [])) {
+  for (const a of [fx.asset, ...(fx.images ?? [])]) if (a) needed.add(assetFile(a));
+}
 if (storyboard?.cover?.image) needed.add(storyboard.cover.image);
 for (const rel of needed) {
   if (rel && !fs.existsSync(path.join(out, rel))) die(`storyboard refers to "${rel}", not found in ${videoDir}`);
+}
+
+// ---------- effects: face path and cut-out of the person (skill: scripts/mask.py) ----------
+const BEHIND = new Set(['text-behind', 'orbit']); // drawn behind the person, the same list as in effects.py
+const tracks = [];
+for (const sc of (storyboard?.scenes ?? []).filter((s) => s.effects?.length)) {
+  const behind = sc.effects.some((e) => BEHIND.has(e.name));
+  const seg = segments.find((s) => s.id === sc.avatar);
+  const file = path.join(videoDir, 'mask', `${sc.id}.json`);
+  const hint = `run: python <skill>/scripts/mask.py --folder ${JSON.stringify(videoDir)}`;
+  if (!seg) continue; // no person in the scene
+  if (!fs.existsSync(file)) die(`scene ${sc.id} has effects, but mask/${sc.id}.json is missing - ${hint}`);
+  const t = readJson(file);
+  // the same numbers as in mask.py: a moved scene or another take needs a new mask
+  const fps = storyboard.fps ?? 30;
+  const fr = (s) => Math.round(s * fps);
+  const first = fr(seg.trim ?? 0) + fr(sc.start) - fr(seg.start);
+  const frames = Math.min(fr(sc.end), fr(seg.start) + Math.max(1, fr(seg.duration))) - fr(sc.start);
+  const mtime = Math.floor(fs.statSync(path.join(videoDir, seg.clip)).mtimeMs / 1000);
+  if (t.clip !== seg.clip || t.first !== first || t.frames !== frames || t.fps !== fps || t.clip_mtime !== mtime) {
+    die(`mask/${sc.id}.json is out of date (the scene or the clip changed) - ${hint}`);
+  }
+  if (behind && !t.cutout && probe(path.join(videoDir, seg.clip))?.streams?.[0]?.tags?.alpha_mode !== '1') {
+    die(`scene ${sc.id}: the effect needs the person without background - ${hint}`);
+  }
+  copy(file, path.join(out, 'mask', `${sc.id}.json`));
+  if (t.cutout) copy(path.join(videoDir, t.cutout), path.join(out, t.cutout));
+  tracks.push(sc.id);
 }
 
 // ---------- brand ----------
@@ -275,7 +306,7 @@ if (!fs.existsSync(fontsFile) || fs.readFileSync(fontsFile, 'utf8') !== fontsTs)
 }
 
 // ---------- meta: durations, clip sizes, loudness ----------
-const meta = {voice_duration: null, clips: {}, lufs: {}};
+const meta = {voice_duration: null, clips: {}, lufs: {}, tracks};
 if (args.measure && hasFfmpeg()) {
   const pv = noVoice ? null : probe(path.join(out, 'audio', 'voice.wav'));
   meta.voice_duration = pv ? Math.round(parseFloat(pv.format.duration) * 1000) / 1000 : null;

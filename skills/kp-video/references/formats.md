@@ -68,7 +68,7 @@
 ```json
 {"url": "https://www.tiktok.com/@author/video/7664377190338891028", "platform": "tiktok", "id": "7664377190338891028",
  "account": "author", "date": "2026-11-20", "views": 120000, "views_at": "2026-12-03",
- "duration": 69.8, "video": "video.mp4", "quality": "576x1024 h264", "subs": null, "login": false,
+ "duration": 69.8, "video": "video.mp4", "quality": "576x1024 h264", "subs": null,
  "downloaded": "2026-12-03", "snapshot": "research/2026-12-03/",
  "liked": [{"at": 12.4, "what": "переход маской по линии", "use": "приём"}]}
 ```
@@ -95,6 +95,7 @@ topics/<topic>/videos/<date>_<slug>/
                          probe.json, probe_N.wav; old/<время>/ — прежние озвучки (heygen.py voice переносит, не удаляет)
   avatar/                segments.json, v1.wav, v1.mp4|webm …
   raw/                   копии файлов пользователя (своя запись) и их расшифровки (transcribe.py files)
+  mask/                  человек без фона и координаты лица для эффектов (scripts/mask.py)
   self/                  своя запись (selfrec.py prepare; до неё tidy.py пишет <файл>_tidy.<расш> и <файл>_tidy.cuts.json рядом с исходником): take_v1.mp4 (1080×1920, 30 к/с), take.json — исходные файлы, длительность;
                          только голос (selfrec.py voice): voice.json — исходные файлы, длительность (звук — audio/voice.wav)
   storyboard/            storyboard.md, storyboard.json
@@ -196,6 +197,9 @@ topics/<topic>/videos/<date>_<slug>/
 
 `look`, `motion_prompt`, `engine` перекрывают общие `--look`, `--motion-prompt`, `--engine` команды `heygen.py upload-list`; `null` — взять общий. `asset_id` — загруженное аудио отрезка (`heygen.py upload`), `job` — `video_id` из `create_video_from_avatar`.
 
+## mask/<id сцены>.json, mask/<id сцены>.webm
+Пишет `scripts/mask.py` для сцен с `effects`: `face` — по кадрам центр лица и ширина, `top` — верх головы (доли кадра); `cutout` — видео человека без фона или `null`; `clip`, `clip_mtime`, `first`, `frames`, `fps` — по ним `sync` проверяет, что маска не устарела. Руками не править.
+
 ## audio/probe.json
 ```json
 {"variants": [{"n": 1, "speed": 1.0, "expressiveness_boost": 1.0, "audio": "probe_1.wav", "duration": 7.9},
@@ -215,9 +219,10 @@ topics/<topic>/videos/<date>_<slug>/
    "sfx": [{"asset": "a10", "at": 3.6, "gain_db": -10}], "notes": "",
    "avatar_layout": "full|bottom|circle|card|background|hidden", "captions": true,
    "media": {"asset": "a07", "fit": "cover|contain", "trim": 0, "zoom": 1.08, "focus_x": 0.5, "focus_y": 0.5,
-             "volume_db": null}}]}
+             "volume_db": null},
+   "effects": [{"name": "punch-in|text-behind|title|graph|checklist|phone|orbit|comment", "at_word": 8, "to_word": 12, "text": "ХОББИ"}]}]}
 ```
-`"voice": "none"` — ролик без голоса (музыка и плашки): нет `voice.wav` и `words.json`, длительность — до конца последней сцены, `on_screen[].at` — в секундах. `media` — настоящее фото или видео сцены из `assets/` (шаблон, `Footage`; `montage.md`, «Реальные фото и видео»). `clip` — вставка из чужого ролика (`footage.py clip`).
+`"voice": "none"` — ролик без голоса (музыка и плашки): нет `voice.wav` и `words.json`, длительность — до конца последней сцены, `on_screen[].at` — в секундах. `effects` — готовые эффекты сцены (`effects.md`). `media` — настоящее фото или видео сцены из `assets/` (шаблон, `Footage`; `montage.md`, «Реальные фото и видео»). `clip` — вставка из чужого ролика (`footage.py clip`).
 Уровни в дБ — относительно голоса. `transition_in: "brand"` — фирменный переход из `kit`. `captions: false` скрывает субтитры в сцене. `shot` — что главное в кадре сцены, по нему считаются доли экранного времени (`scripts/shares.py`, `storyboard.md`): `image` — статичные картинки (фото, скриншоты, иллюстрации), `product` — кадры товара, `broll` — видео-перебивки, `overlay` — графика поверх человека на фоне (`avatar_layout: "background"`: во весь кадр, затемнён по `kit.avatar.background_dim`, графика сцены — в `Front`). `cover` — обложка (`npm run cover`): текст хука, `*слово*` — акцентом, кадр аватара на секунде `at`.
 
 ## assets/assets.json

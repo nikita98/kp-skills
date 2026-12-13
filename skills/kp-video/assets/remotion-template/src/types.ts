@@ -48,6 +48,26 @@ export type Media = {
   volume_db?: number | null;
 };
 
+// Ready-made effect of a scene (src/effects, kp-video references/effects.md). Starts at a word or a second
+// (default: scene start) and lasts until to_word / to (default: scene end). Other fields are its own parameters.
+export type Effect = {
+  name: string;
+  at_word?: number;
+  at?: number;
+  to_word?: number;
+  to?: number;
+  [param: string]: unknown;
+};
+
+// mask/<scene id>.json (scripts/mask.py): face and head top per frame from the scene start, shares of the clip frame.
+export type Track = {
+  clip: string;
+  frames: number;
+  cutout: string | null; // the person with alpha, "mask/<scene id>.webm"; null - not needed
+  face: [number, number, number][]; // center x, center y (share of height), width (share of width)
+  top: number[];
+};
+
 export type Scene = {
   id: string;
   start: number;
@@ -57,6 +77,7 @@ export type Scene = {
   avatar?: string | null;
   avatar_layout?: AvatarLayout;
   media?: Media;
+  effects?: Effect[];
   layout?: string;
   assets?: string[];
   motion?: string;
@@ -212,6 +233,7 @@ export type Meta = {
   voice_duration?: number;
   lufs?: Record<string, number>;
   clips?: Record<string, {width: number; height: number; duration?: number; alpha?: boolean}>;
+  tracks?: string[]; // scenes with mask/<id>.json
 };
 
 export type VideoData = {
@@ -221,6 +243,7 @@ export type VideoData = {
   segments: Segment[];
   storyboard: Storyboard;
   assets: Asset[];
+  tracks: Record<string, Track>; // by scene id
   brand: Brand;
   kit: Required<Kit>;
   meta: Meta;

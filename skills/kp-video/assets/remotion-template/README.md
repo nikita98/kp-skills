@@ -104,7 +104,8 @@ scripts/util.mjs           общие функции скриптов (ffmpeg, f
 src/Root.tsx               композиции по реестру
 src/Video.tsx              слои ролика
 src/Cover.tsx              обложка
-src/layers/                Avatar, Captions, Sound, SafeZone
+src/layers/                Avatar, Effects, Captions, Sound, SafeZone
+src/effects/               готовые эффекты сцен (поле effects; описание — effects.md скилла)
 src/kit/                   BrandCard (заставка, концовка), AuthorTag, BrandTransition
 src/scenes/                точка расширения для сцен + Placeholder
 src/lib/                   загрузка данных, шрифты (fonts.generated.ts пишет sync), бренд-кит, пути

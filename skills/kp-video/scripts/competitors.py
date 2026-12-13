@@ -23,6 +23,7 @@ Subcommands (all print JSON to stdout, or to --out):
   similar                      snowball: accounts close to the given ones, Instagram and TikTok (1 request per handle)
   account-videos               videos of given accounts + median + outliers
   table                        render research.md table from account-videos JSON
+  download                     best videos to refs/ (Instagram 0-1 credit per reel, TikTok and YouTube free)
 
 Examples (Windows: python, macOS: python3):
   python competitors.py credits
@@ -37,29 +38,25 @@ Outlier = video with views >= median views of the account's fetched videos x --f
 (default 2). One page is 10-30 videos depending on the platform, so the median is a
 rough estimate: do not treat it as the account's long-term baseline.
 
-Analysing the best videos (frames + transcript) with yt-dlp (not installed by this script;
-run it as: python shared.py yt-dlp <args> - shared environment, installed once per computer). Details: references/competitors.md.
-Save each result into the topic's snapshot folder: --out research/<YYYY-MM-DD>/<file>.json
-(the folder is created). Videos go to refs/<platform>_<id>/ of the topic, one copy, kept:
-  python shared.py yt-dlp --js-runtimes node [--cookies-from-browser firefox:kp-agent] \\
-      -S "res:1080,vcodec:h264,ext:mp4:m4a" --merge-output-format mp4 \\
-      -o "refs/tiktok_<id>/video.%(ext)s" --write-info-json URL
-  python shared.py yt-dlp --js-runtimes node --skip-download --write-subs --write-auto-subs \\
-      --sub-langs "ru,ru-orig" -o "refs/tiktok_<id>/video" URL   # one language per request (429 otherwise)
-  ffmpeg -i refs/tiktok_<id>/video.mp4 -vf "fps=1/1.5,scale=-2:540" refs/tiktok_<id>/frames/%03d.jpg
-Try every platform first: the user may already have a VPN. "IP address is blocked" (TikTok from
-RU) -> the user needs a VPN; login errors -> offer the login profile. Without login TikTok gives
-540-720p; Instagram Reels have no subtitles (use ASR). Without access, write "no access" in
-research.md, do not invent the content.
+Downloading the best videos, no sign-in anywhere. Run from the topic folder:
+  python competitors.py download --url URL [--url URL ...]     -> refs/<platform>_<id>/video.mp4
+Instagram: the direct file link that comes with search-videos / account-videos (saved to video_links.json next to
+--out). A link lives about a day: download right after the search, later every reel costs 1 credit.
+TikTok and YouTube: yt-dlp of the shared environment, free. Subtitles, frames, details: references/competitors.md.
+"IP address is blocked" (TikTok from RU) -> the user needs a VPN. Without access write "no access" in research.md,
+do not invent the content.
 """
 import argparse
 import subprocess
 import datetime as dt
+import glob
 import json
 import os
 import re
+import signal
 import statistics
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -228,6 +225,30 @@ def emit(data, out):
         sys.stdout.buffer.write((text + "\n").encode("utf-8"))
 
 
+IG_LINKS = {}  # reel id -> direct file link, filled by the Instagram answers of this run
+
+
+def ig_id(url):
+    m = re.search(r"instagram\.com/(?:[^/]+/)?(?:reels?|p|tv)/([\w-]+)", url or "")
+    return m.group(1) if m else None
+
+
+def save_links(out):
+    """Direct Instagram links go to video_links.json next to --out, not into the result: they are long and expire."""
+    if not (out and IG_LINKS):
+        return
+    path = os.path.join(os.path.dirname(out), "video_links.json")
+    links = {}
+    if os.path.isfile(path):
+        with open(path, encoding="utf-8") as f:
+            links = json.load(f)
+    links.update(IG_LINKS)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(links, f, ensure_ascii=False, indent=1)
+    print("note: %d direct Instagram links -> %s; they live about a day, download now (later 1 credit per reel)"
+          % (len(IG_LINKS), path), file=sys.stderr)
+
+
 def probe_yt_key():
     """One cheap call (1 quota unit). On refusal (403 access denied, quota, bad key) the key is
     dropped for this run and YouTube goes through ScrapeCreators."""
@@ -372,6 +393,8 @@ def search_videos(a):
     if a.platform == "instagram":
         d = sc("/v2/instagram/reels/search", query=a.query)
         for r in d.get("reels", []):
+            if r.get("video_url") and ig_id(r.get("url")):
+                IG_LINKS[ig_id(r["url"])] = r["video_url"]
             o = r.get("owner") or {}
             vids.append({"platform": "instagram", "account": o.get("username"), "url": r.get("url"),
                          "date": iso_date(r.get("taken_at")), "views": r.get("video_view_count"),
@@ -451,12 +474,17 @@ def fetch_account(platform, handle, pages):
     if platform == "instagram":
         cursor = None
         for _ in range(pages):
-            d = sc("/v1/instagram/user/reels", handle=handle, trim="true", max_id=cursor)
+            # no trim: the full answer costs the same 1 credit and has the direct file links
+            d = sc("/v1/instagram/user/reels", handle=handle, max_id=cursor)
             for r in d.get("items", []):
+                r = r.get("media") or r
+                files = [f for f in r.get("video_versions") or [] if f.get("url")]
+                if files and ig_id(r.get("url")):
+                    IG_LINKS[ig_id(r["url"])] = max(files, key=lambda f: f.get("width") or 0)["url"]
                 vids.append({"url": r.get("url"), "date": iso_date(r.get("created_at")) or iso_from_unix(r.get("taken_at")),
                              "views": r.get("play_count"), "likes": r.get("like_count"),
                              "title": ((r.get("caption") or {}).get("text") or "")[:200] if isinstance(r.get("caption"), dict) else ""})
-            cursor = d.get("max_id")
+            cursor = d.get("max_id") or (d.get("paging_info") or {}).get("max_id")
             if not cursor:
                 break
     elif platform == "tiktok":
@@ -544,6 +572,143 @@ def account_videos(a):
                          "outliers": sum(1 for v in vids if v["outlier"]),
                          "videos": sorted(vids, key=lambda v: -(v.get("views") or 0))})
     emit({"fetched_at": dt.date.today().isoformat(), "accounts": accounts}, a.out)
+
+
+# ---------------------------------------------------------------- download
+
+def link_alive(link):
+    """Instagram file links carry their expiry: oe=<hex unix time>."""
+    m = re.search(r"[?&]oe=([0-9A-Fa-f]+)", link or "")
+    return bool(link) and (not m or int(m.group(1), 16) > time.time() + 60)
+
+
+def save_file(link, dest):
+    """Direct link -> dest; returns an error text or None."""
+    part = dest + ".part"
+    try:
+        req = urllib.request.Request(link, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=120) as r, open(part, "wb") as f:
+            while True:
+                block = r.read(1 << 16)
+                if not block:
+                    break
+                f.write(block)
+        with open(part, "rb") as f:
+            if f.read(12)[4:8] != b"ftyp":
+                return "the answer is not a video"
+        os.replace(part, dest)
+        return None
+    except (OSError, ValueError) as e:  # URLError, HTTPError and timeouts are OSError
+        return "HTTP %s" % e.code if isinstance(e, urllib.error.HTTPError) else str(e)
+    finally:
+        if os.path.exists(part):
+            os.remove(part)
+
+
+def download_instagram(url, vid, dest, links):
+    """(error or None, credits spent)"""
+    if link_alive(links.get(vid)) and save_file(links[vid], dest) is None:
+        return None, 0
+    if FREE or not os.environ.get("SCRAPECREATORS_API_KEY"):
+        return "no live direct link, a new one needs SCRAPECREATORS_API_KEY (1 credit)", 0
+    try:
+        d = sc("/v1/instagram/post", url="https://www.instagram.com/reel/%s/" % vid)
+    except SystemExit as e:  # one refused reel must not stop the others
+        return str(e), 0
+    link = (((d.get("data") or {}).get("xdt_shortcode_media")) or {}).get("video_url")
+    return (save_file(link, dest) if link else "no video in this post"), 1
+
+
+DL_LIMIT_S = 300  # a video that takes longer is skipped; the next run continues from the same place
+
+
+def run_limited(cmd, limit):
+    """(exit code or None on timeout, stderr). Kills the whole tree: yt-dlp is a grandchild of shared.py."""
+    with tempfile.TemporaryFile() as err:  # a file, not a pipe: a surviving grandchild cannot block us
+        p = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=err, start_new_session=os.name != "nt")
+        try:
+            code = p.wait(timeout=limit)
+        except subprocess.TimeoutExpired:
+            code = None
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True)
+            else:
+                os.killpg(p.pid, signal.SIGKILL)
+            p.wait()
+        err.seek(0)
+        return code, err.read().decode("utf-8", "replace")
+
+
+def download_ytdlp(url, folder, dest):
+    """TikTok, YouTube. YouTube sometimes asks to confirm you are not a bot and lets the next request through."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    cmd = [sys.executable, os.path.join(here, "shared.py"), "yt-dlp", "--js-runtimes", "node", "--no-warnings",
+           "--no-progress", "--no-playlist", "-S", "res:1080,vcodec:h264,ext:mp4:m4a", "--merge-output-format", "mp4",
+           "--write-info-json", "-o", os.path.join(folder, "video.%(ext)s"), url]
+    for wait in (20, 60, 0):
+        code, stderr = run_limited(cmd, DL_LIMIT_S)
+        if code is None:
+            return "too slow: not downloaded in %d min. Take another video or repeat later, it will continue" % (DL_LIMIT_S // 60)
+        if code == 0:
+            return None if os.path.isfile(dest) else "no video in this post (photos or sound only)"
+        err = [x for x in stderr.splitlines() if "ERROR" in x] or stderr.splitlines()[-1:] or ["no answer"]
+        msg = err[-1]
+        if "No video formats found" in msg:
+            return "no video in this post (photos?)"
+        if "not a bot" in msg and wait:
+            print("note: YouTube asks to confirm you are not a bot, retry in %d s" % wait, file=sys.stderr)
+            time.sleep(wait)
+            continue
+        return msg.split(". Use --cookies")[0][:250]
+
+
+def video_size(path):
+    try:
+        r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                            "stream=width,height,codec_name", "-of", "csv=p=0", path], capture_output=True, text=True)
+        codec, w, h = r.stdout.strip().split(",")[:3]
+        return "%sx%s %s" % (w, h, codec)
+    except (OSError, ValueError):
+        return None
+
+
+def download(a):
+    links = {}
+    for path in sorted(glob.glob(os.path.join("research", "*", "video_links.json"))) + (a.links or []):
+        with open(path, encoding="utf-8") as f:
+            links.update(json.load(f))
+    res = []
+    for n, url in enumerate(a.url):
+        m = re.search(r"tiktok\.com/.*?/(?:video|photo)/(\d+)", url)
+        y = re.search(r"(?:youtube\.com/(?:shorts/|watch\?(?:.*&)?v=)|youtu\.be/)([\w-]{6,})", url)
+        platform, vid = (("instagram", ig_id(url)) if ig_id(url) else ("tiktok", m.group(1)) if m
+                         else ("youtube", y.group(1)) if y else (None, None))
+        item = {"url": url, "file": None, "credits": 0}
+        res.append(item)
+        if not vid:
+            item["error"] = "not a link to an Instagram reel, TikTok video or YouTube video"
+            continue
+        folder = os.path.join(a.refs, "%s_%s" % (platform, vid))
+        dest = os.path.join(folder, "video.mp4")
+        if os.path.isfile(dest):
+            item["note"] = "already downloaded"
+        else:
+            if n:
+                time.sleep(3)  # a pause between requests: no need to look like a robot
+            os.makedirs(folder, exist_ok=True)
+            if platform == "instagram":
+                err, item["credits"] = download_instagram(url, vid, dest, links)
+            else:
+                err = download_ytdlp(url, folder, dest)
+            if err:
+                item["error"] = err
+                if not os.listdir(folder):
+                    os.rmdir(folder)
+                continue
+        item["file"], item["quality"] = dest.replace(os.sep, "/"), video_size(dest)
+    emit({"downloaded": sum(1 for r in res if r["file"]), "credits": sum(r["credits"] for r in res), "videos": res}, a.out)
+    if not all(r["file"] for r in res):
+        sys.exit(2)
 
 
 # ---------------------------------------------------------------- table
@@ -645,6 +810,13 @@ def main():
     common(p)
     p.set_defaults(fn=table)
 
+    p = sub.add_parser("download", help="best videos to refs/<platform>_<id>/video.mp4, no sign-in; run from the topic folder")
+    p.add_argument("--url", required=True, action="append", help="reel, TikTok or YouTube link; repeatable")
+    p.add_argument("--refs", default="refs", help="folder for the videos (default refs)")
+    p.add_argument("--links", action="append", help="extra video_links.json (default: research/*/video_links.json)")
+    common(p)
+    p.set_defaults(fn=download)
+
     a = ap.parse_args()
     global FREE
     FREE = a.free or os.environ.get("KP_FREE_SEARCH") == "1"
@@ -659,6 +831,7 @@ def main():
             e, "without the key (yt-dlp)" if yt_keyless() else "through ScrapeCreators (1 credit per request)"),
             file=sys.stderr)
         a.fn(a)
+    save_links(getattr(a, "out", None) if a.cmd in ("search-videos", "account-videos") else None)
 
 
 if __name__ == "__main__":
