@@ -1,6 +1,7 @@
 // Effects of storyboard scenes ("effects") around the person:
 //   clip without alpha: [room + person] -> Behind -> [person cut out, mask/<scene>.webm] -> ... -> Front
 //   clip with alpha:    Behind -> [person] -> ... -> Front
+//   Under (frame, sticker) - below the room, which the effect clips or hides.
 // The camera of an effect (punch-in) moves the person layer and the cut-out together.
 import React from 'react';
 import {AbsoluteFill, OffthreadVideo, Sequence, useCurrentFrame} from 'remotion';
@@ -41,7 +42,9 @@ const ctxOf = (video: VideoCtx, it: Item, frame: number): FxCtx => {
   };
 };
 
-const Slot: React.FC<{it: Item; slot: 'Behind' | 'Front'}> = ({it, slot}) => {
+type SlotName = 'Under' | 'Behind' | 'Front';
+
+const Slot: React.FC<{it: Item; slot: SlotName}> = ({it, slot}) => {
   const video = useVideo();
   const frame = useCurrentFrame();
   const Comp = EFFECTS[it.fx.name][slot]!;
@@ -52,7 +55,7 @@ const Slot: React.FC<{it: Item; slot: 'Behind' | 'Front'}> = ({it, slot}) => {
   );
 };
 
-const SlotLayer: React.FC<{items: Item[]; slot: 'Behind' | 'Front'}> = ({items, slot}) => (
+const SlotLayer: React.FC<{items: Item[]; slot: SlotName}> = ({items, slot}) => (
   <>
     {items
       .filter((it) => EFFECTS[it.fx.name][slot])
@@ -74,6 +77,16 @@ const CameraRig: React.FC<{items: Item[]; children: React.ReactNode}> = ({items,
       {children}
     </AbsoluteFill>
   );
+};
+
+// Style an effect gives to the person layer ("room") or to the cut-out ("cut"). Always one wrapper: no remount of the video.
+const Styled: React.FC<{items: Item[]; of: 'room' | 'cut'; children: React.ReactNode}> = ({items, of, children}) => {
+  const video = useVideo();
+  const frame = useCurrentFrame();
+  const it = items.find((i) => (EFFECTS[i.fx.name].room || EFFECTS[i.fx.name].cut) && frame >= i.from && frame < i.to);
+  // a clip with alpha is the person already, without a room and without a cut-out file
+  const key = of === 'room' && it && !video.data.tracks[it.scene.id]?.cutout && EFFECTS[it.fx.name].cut ? 'cut' : of;
+  return <AbsoluteFill style={it ? EFFECTS[it.fx.name][key]?.(ctxOf(video, it, frame - it.from)) : undefined}>{children}</AbsoluteFill>;
 };
 
 // The person without background over the Behind effect, frame to frame the same as the clip under it.
@@ -99,22 +112,27 @@ const Cutout: React.FC<{it: Item}> = ({it}) => {
 export const PersonWithEffects: React.FC = () => {
   const video = useVideo();
   const items = itemsOf(video);
-  const behind = items.filter((it) => EFFECTS[it.fx.name].Behind);
+  const behind = items.filter((it) => EFFECTS[it.fx.name].Behind || EFFECTS[it.fx.name].cut);
   const cut = behind.filter((it) => video.data.tracks[it.scene.id]?.cutout);
   return (
     <>
+      <SlotLayer items={items} slot="Under" />
       <SlotLayer items={behind.filter((it) => !cut.includes(it))} slot="Behind" />
       <CameraRig items={items}>
-        <AvatarLayer />
+        <Styled items={items} of="room">
+          <AvatarLayer />
+        </Styled>
       </CameraRig>
       <SlotLayer items={cut} slot="Behind" />
       {cut.length ? (
         <CameraRig items={items}>
+          <Styled items={items} of="cut">
           {cut.map((it) => (
             <Sequence key={it.key} name={`${it.scene.id} cut-out`} from={it.from} durationInFrames={it.to - it.from} premountFor={video.data.fps}>
               <Cutout it={it} />
             </Sequence>
           ))}
+          </Styled>
         </CameraRig>
       ) : null}
     </>

@@ -29,7 +29,7 @@ FACE_URL = ("https://storage.googleapis.com/mediapipe-models/face_landmarker/fac
             "float16/latest/face_landmarker.task")
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from effects import BEHIND, FULL_LAYOUTS, check, load as load_board  # noqa: E402
+from effects import FULL_LAYOUTS, check, library, load as load_board, project_of  # noqa: E402
 
 if __name__ == "__main__":
     from shared import use_shared_python
@@ -114,6 +114,25 @@ class Matte:
         bg = bg.reshape(bg.shape[0], bg.shape[1])
         return cv2.resize(1 - bg, (rgb.shape[1], rgb.shape[0]), interpolation=cv2.INTER_LINEAR)
 
+    @staticmethod
+    def fill(m, cx, chin, fw):
+        """Holes in the chest (plain dark clothes look like the room): closed by the body, under the chin, near the middle."""
+        import cv2
+        import numpy as np
+        low = (m < 0.6).astype(np.uint8)
+        n, lab, st, _ = cv2.connectedComponentsWithStats(low, connectivity=4)
+        h, w = m.shape
+        hole = np.zeros_like(low)
+        for i in range(1, n):
+            x, y, bw, bh = st[i][:4]
+            if y > chin and x > cx - fw * 1.1 and x + bw < cx + fw * 1.1 and x > 0 and x + bw < w:
+                hole[lab == i] = 1
+        if not hole.any():
+            return m
+        k = max(3, int(fw * 0.06)) | 1
+        hole = cv2.GaussianBlur(cv2.dilate(hole, np.ones((k, k), np.uint8)).astype(np.float32), (0, 0), k / 4)
+        return np.maximum(m, hole)
+
     def __call__(self, rgb, face):
         import cv2
         import numpy as np
@@ -132,6 +151,7 @@ class Matte:
                 feather[b:-b, b:-b] = 1
                 feather = cv2.GaussianBlur(feather, (0, 0), b / 2.5)
                 m[y0:y1, x0:x1] = head * feather + m[y0:y1, x0:x1] * (1 - feather)
+            m = self.fill(m, fx, fy + fw * 0.8, fw)
         gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY).astype(np.float32) / 255
         m = guided(gray, m, max(4, round(w / 180)))
         m = np.clip((m - 0.5) * 1.8 + 0.5, 0, 1)
@@ -201,16 +221,16 @@ def head_top(m, face):
     return (float(rows[0]) / h,) if len(rows) else None
 
 
-def scene_job(folder: Path, scene: dict, seg: dict, fps: float, force: bool) -> dict | None:
+def scene_job(folder: Path, scene: dict, seg: dict, fps: float, force: bool, behind_names: set) -> dict | None:
     import cv2
     import numpy as np
     clip = folder / seg["clip"]
     if not clip.is_file():
         die(f"нет клипа {clip}")
     sid = scene["id"]
-    behind = any(e.get("name") in BEHIND for e in scene["effects"])
+    behind = any(e.get("name") in behind_names for e in scene["effects"])
     if behind and scene.get("avatar_layout") not in FULL_LAYOUTS:
-        die(f"сцена {sid}: эффекты {', '.join(sorted(BEHIND))} работают только с человеком во весь кадр "
+        die(f"сцена {sid}: эффекты {', '.join(sorted(behind_names))} работают только с человеком во весь кадр "
             f"(avatar_layout full или background), а стоит {scene['avatar_layout']}")
 
     def fr(sec):  # the same rounding as f() in the template (Math.round)
@@ -222,7 +242,7 @@ def scene_job(folder: Path, scene: dict, seg: dict, fps: float, force: bool) -> 
     info = probe(clip)
     cutout = behind and not info["alpha"]
     stamp = {"clip": seg["clip"], "clip_mtime": int(clip.stat().st_mtime), "first": first, "frames": count, "fps": fps,
-             "cutout": f"mask/{sid}.webm" if cutout else None, "v": 1}
+             "cutout": f"mask/{sid}.webm" if cutout else None, "v": 2}
     out_json, out_webm = folder / "mask" / f"{sid}.json", folder / "mask" / f"{sid}.webm"
     if not force and out_json.is_file() and (not cutout or out_webm.is_file()):
         try:
@@ -298,7 +318,9 @@ def main() -> int:
     if not scenes:
         print("Сцен с effects нет, маска не нужна.")
         return 0
-    errors = check(*load_board(a.folder))[0]
+    lib = library(project_of(a.folder))
+    behind_names = {n for n, c in lib.items() if c.get("cutout")}  # need the person without background
+    errors = check(*load_board(a.folder), lib)[0]
     if errors:
         die("раскадровка (scripts/effects.py):\n  " + "\n  ".join(errors))
     segs = {s["id"]: s for s in load("avatar/segments.json")} if (a.folder / "avatar/segments.json").is_file() else {}
@@ -306,11 +328,11 @@ def main() -> int:
     for s in scenes:
         seg = segs.get(s.get("avatar"))
         if not seg or s.get("avatar_layout") == "hidden":
-            if s.get("shot") in ("avatar", "overlay") and s.get("avatar_layout") != "hidden" and any(e.get("name") in BEHIND for e in s["effects"]):
+            if s.get("shot") in ("avatar", "overlay") and s.get("avatar_layout") != "hidden" and any(e.get("name") in behind_names for e in s["effects"]):
                 die(f"сцена {s['id']}: эффекту за человеком нужен человек в кадре (avatar и segments.json)")
             print(f"{s['id']}: человека нет, маска не нужна")
             continue
-        if scene_job(a.folder, s, seg, float(sb.get("fps") or 30), a.force)["face_found"] < 0.5:
+        if scene_job(a.folder, s, seg, float(sb.get("fps") or 30), a.force, behind_names)["face_found"] < 0.5:
             weak.append(s["id"])
     if weak:
         print(f"Лицо почти не найдено: {', '.join(weak)}. Посмотри кадры этих сцен, эффект может встать не туда.")

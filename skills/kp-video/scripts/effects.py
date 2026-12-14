@@ -1,10 +1,15 @@
 #!/usr/bin/env python3
-"""Библиотека готовых эффектов: пометки и проверка раскадровки (поле "effects" сцены, references/effects.md) до маски и рендера.
+"""Библиотека эффектов монтажа: список, подробности, проверка раскадровки, эффекты пользователя (references/effects.md).
 
-  python scripts/effects.py --folder <папка ролика>
-  python scripts/effects.py --list            эффекты, пометки «на человеке» / «в графике», параметры
+  python scripts/effects.py --list                      все эффекты, по строке: пометки и когда брать
+  python scripts/effects.py --show graph title          параметры выбранных
+  python scripts/effects.py --folder <папка ролика>     проверка поля "effects" раскадровки до маски и рендера
+  python scripts/effects.py --save <папка эффекта> [--preview <mp4>] [--replace]
+                                                        эффект пользователя -> ~/.kp-video/effects/<имя>/ (references/effects-add.md)
+  python scripts/effects.py --archive <имя> | --restore <имя>    убрать эффект пользователя из списка | вернуть
 
-Читает storyboard/storyboard.json и audio/words.json. Печатает каждый эффект: время и слова, на которых он стоит.
+Эффекты скилла — assets/effects/library.json, эффекты пользователя — ~/.kp-video/effects/<имя>/effect.json (тот же вид).
+--folder читает storyboard/storyboard.json и audio/words.json. Печатает каждый эффект: время и слова, на которых он стоит.
 ОШИБКА — эффект не нарисуется или выйдет не тем: имя, параметры, индексы слов, сцена не подходит под пометку.
 СОВЕТ — ритм и читаемость: эффекты один за другим, слишком часто, слишком коротко, длинный текст.
 mask.py запускает эту же проверку сам и на ошибках останавливается.
@@ -14,26 +19,20 @@ Python 3.10+, без сторонних библиотек.
 """
 import argparse
 import json
+import re
+import shutil
 import sys
 from collections import Counter
 from pathlib import Path
 
-BEHIND = {"text-behind", "orbit"}  # drawn between the room and the person, the same list as in sync-video.mjs
+sys.path.insert(0, str(Path(__file__).parent))
+from shared import kp_home  # noqa: E402
+
+LIBRARY = Path(__file__).resolve().parents[1] / "assets/effects/library.json"
 FULL_LAYOUTS = (None, "full", "background")
 COMMON = {"name", "at_word", "at", "to_word", "to"}
 PERSON, GRAPHIC = "на человеке", "в графике"  # the marks: over the person full frame / in a full-screen scene without the person
-BOTH = (PERSON, GRAPHIC)
-# name: marks, required parameters (one of a tuple is enough), other parameters, shortest readable time in seconds
-EFFECTS = {
-    "punch-in": ((PERSON,), [], {"zoom", "hold"}, 0.6),
-    "text-behind": ((PERSON,), ["text"], {"kicker", "overlap", "width", "dim", "color"}, 2.0),
-    "title": (BOTH, ["text"], {"line_words", "align", "color", "position"}, 1.5),
-    "graph": (BOTH, ["value"], {"from", "label", "prefix", "suffix", "decimals", "land_word", "points", "position", "color"}, 1.8),
-    "checklist": (BOTH, ["items"], {"title", "position", "color"}, 2.5),
-    "phone": (BOTH, [("messages", "asset")], {"title", "side", "zoom", "trim"}, 2.5),
-    "orbit": (BOTH, ["images"], {"text", "size", "speed"}, 3.0),
-    "comment": (BOTH, ["text"], {"title", "author", "hint", "type_time", "position", "color"}, 3.0),
-}
+MOVES = {"punch-in", "phone", "frame", "sticker"}  # they move the shot: one of them in a scene
 GAP = 1.5      # seconds of ordinary video between two effects
 EVERY = 7.0    # one effect per this many seconds of the video, not more often
 SAME_MAX = 2
@@ -43,8 +42,35 @@ def number(v) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool)
 
 
-def check(sb: dict, words: list) -> tuple[list[str], list[str], list[str]]:
+def own_dir() -> Path:
+    return kp_home() / "effects"
+
+
+def library(project: Path | None = None) -> dict:
+    """name -> card of the effect. The user's effects first; drafts of the project (remotion/src/effects/user) too."""
+    out = {}
+    for root in [own_dir()] + ([project / "remotion/src/effects/user"] if project else []):
+        for f in sorted(root.glob("*/effect.json")):
+            try:
+                card = json.loads(f.read_text(encoding="utf-8-sig"))
+            except ValueError as e:
+                print(f"СОВЕТ: не прочитать {f}: {e}", file=sys.stderr)
+                continue
+            saved = own_dir() / f.parent.name / "effect.json"
+            if f.parent.name not in out or f.stat().st_mtime > saved.stat().st_mtime + 2:  # a newer draft of a saved effect
+                out[f.parent.name] = {"own": True, **card}
+    for name, card in json.loads(LIBRARY.read_text(encoding="utf-8")).items():
+        out.setdefault(name, card)
+    return out
+
+
+def project_of(folder: Path) -> Path | None:
+    return next((p for p in folder.resolve().parents if (p / "remotion/src").is_dir()), None)
+
+
+def check(sb: dict, words: list, lib: dict | None = None) -> tuple[list[str], list[str], list[str]]:
     """(errors, advice, report lines) for a storyboard and the words of the voice."""
+    lib = library() if lib is None else lib
     errors, advice, report, placed = [], [], [], []
     scenes = sb.get("scenes", [])
 
@@ -60,13 +86,15 @@ def check(sb: dict, words: list) -> tuple[list[str], list[str], list[str]]:
             name = fx.get("name")
             where = f"{sid} {name}"
             names.append(name)
-            if name not in EFFECTS:
-                errors.append(f"{where}: такого эффекта нет, есть {', '.join(EFFECTS)}")
+            if name not in lib:
+                errors.append(f"{where}: такого эффекта нет, есть {', '.join(lib)}")
                 continue
-            marks, required, extra, shortest = EFFECTS[name]
+            card = lib[name]
+            marks, required, shortest = card["marks"], card.get("required", []), card.get("seconds", 1.5)
+            extra, cutout = set(card.get("params", {})), card.get("cutout", False)
             flat = set()
             for r in required:
-                options = r if isinstance(r, tuple) else (r,)
+                options = r if isinstance(r, list) else [r]
                 flat |= set(options)
                 if not any(fx.get(o) not in (None, "", []) for o in options):
                     errors.append(f"{where}: нужен параметр {' или '.join(options)}")
@@ -103,11 +131,11 @@ def check(sb: dict, words: list) -> tuple[list[str], list[str], list[str]]:
             layout = s.get("avatar_layout")
             if not person and GRAPHIC not in marks:
                 errors.append(f"{where}: эффект только «{PERSON}», а в сцене человека нет (нужен shot avatar или overlay)")
-            elif person and (name in BEHIND | {"punch-in", "phone"} or layout in ("circle", "card")) and layout not in FULL_LAYOUTS:
+            elif person and (cutout or name in MOVES or layout in ("circle", "card")) and layout not in FULL_LAYOUTS:
                 errors.append(f"{where}: нужен человек во весь кадр (avatar_layout full или background) или сцена без него, а стоит {layout}")
             if name == "orbit" and person and fx.get("text"):
                 advice.append(f"{where}: text рисуется только в сцене без человека")
-            if name in BEHIND and s.get("captions") is not False:
+            if name in ("text-behind", "orbit") and s.get("captions") is not False:
                 advice.append(f"{where}: поставь сцене \"captions\": false — субтитры спорят с эффектом")
             if name == "phone" and not person and s.get("captions") is not False:
                 advice.append(f"{where}: поставь сцене \"captions\": false — телефон станет крупнее, текст и так в нём")
@@ -146,8 +174,9 @@ def check(sb: dict, words: list) -> tuple[list[str], list[str], list[str]]:
             if name == "orbit" and isinstance(fx.get("images"), list) and 0 < len(fx["images"]) < 3:
                 errors.append(f"{where}: нужно от 3 фото, а стоит {len(fx['images'])}")
 
-        if {"punch-in", "phone"} <= set(names):
-            errors.append(f"{sid}: punch-in и phone оба двигают кадр — оставь один")
+        moves = [n for n in names if n in MOVES]
+        if len(moves) > 1:
+            errors.append(f"{sid}: {' и '.join(moves)} двигают кадр — оставь один")
         if len([n for n in names if n != "punch-in"]) > 1:
             advice.append(f"{sid}: в сцене несколько эффектов ({', '.join(map(str, names))}) — оставь один")
 
@@ -165,13 +194,99 @@ def check(sb: dict, words: list) -> tuple[list[str], list[str], list[str]]:
     return errors, advice, report
 
 
-def catalogue() -> str:
-    """The library with marks, for --list."""
-    out = []
-    for name, (marks, required, extra, shortest) in EFFECTS.items():
-        need = ", ".join(" или ".join(r) if isinstance(r, tuple) else r for r in required) or "—"
-        out.append(f"{name:<12} {' + '.join(marks):<24} от {shortest:g} с; обязательно: {need}; ещё: {', '.join(sorted(extra))}")
-    return "\n".join(out)
+def listing(lib: dict) -> str:
+    """One line per effect: what the agent reads before every storyboard, so it stays short."""
+    both = {(PERSON,): "человек", (GRAPHIC,): "графика", (PERSON, GRAPHIC): "человек, графика"}
+    own = [n for n, c in lib.items() if c.get("own") and not c.get("archived")]
+    base = [n for n, c in lib.items() if not c.get("own")]
+
+    def line(n):
+        c = lib[n]
+        return f"{n} [{both[tuple(m for m in (PERSON, GRAPHIC) if m in c['marks'])]}] — {c['title']}: {c['when']}"
+    out = ["Эффекты пользователя (подходит и свой, и обычный — бери свой):"] + [line(n) for n in own] + [""] if own else []
+    out += ["Эффекты скилла:"] + [line(n) for n in base]
+    hidden = [n for n, c in lib.items() if c.get("archived")]
+    return "\n".join(out + ([f"В архиве: {', '.join(hidden)}"] if hidden else []))
+
+
+def details(lib: dict, name: str) -> str:
+    c = lib[name]
+    need = [" или ".join(r) if isinstance(r, list) else r for r in c.get("required", [])]
+    out = [f"{name} — {c['title']}. {c['when']}", f"  пометки: {', '.join(c['marks'])}; от {c.get('seconds', 1.5):g} с; обязательно: {', '.join(need) or '—'}"]
+    out += [f"  {k}: {v}" if v else f"  {k}" for k, v in c.get("params", {}).items()]
+    return "\n".join(out + [f"  ! {n}" for n in c.get("notes", [])])
+
+
+def validate(src: Path) -> tuple[list[str], dict]:
+    """What is wrong with a folder of the user's effect."""
+    bad = []
+    try:
+        card = json.loads((src / "effect.json").read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError) as e:
+        return [f"effect.json: {e}"], {}
+    if not re.fullmatch(r"[a-z][a-z0-9-]{1,30}", src.name):
+        bad.append(f"имя папки «{src.name}»: нужны строчные латинские буквы, цифры и дефис")
+    if src.name in json.loads(LIBRARY.read_text(encoding="utf-8")):
+        bad.append(f"«{src.name}» — имя эффекта скилла, возьми другое")
+    for k in ("title", "when"):
+        if not str(card.get(k, "")).strip():
+            bad.append(f"effect.json: нужен {k}")
+    if len(f"{card.get('title')}{card.get('when')}") > 140:
+        bad.append("effect.json: title и when вместе до 140 знаков — эту строку агент читает перед каждым роликом")
+    if not card.get("marks") or set(card["marks"]) - {PERSON, GRAPHIC}:
+        bad.append(f"effect.json: marks — «{PERSON}», «{GRAPHIC}» или обе")
+    if not isinstance(card.get("params", {}), dict):
+        bad.append("effect.json: params — объект: имя параметра и пояснение")
+    for r in card.get("required", []):
+        for o in r if isinstance(r, list) else [r]:
+            if o not in card.get("params", {}):
+                bad.append(f"effect.json: обязательного {o} нет в params")
+    code = src / "Effect.tsx"
+    text = code.read_text(encoding="utf-8") if code.is_file() else ""
+    if not re.search(r"export const effect\b", text):
+        bad.append("Effect.tsx: нужен export const effect: EffectDef")
+    if re.search(r"\b(Behind|cut)\s*[:(,}]", text) and not card.get("cutout"):
+        bad.append("effect.json: в коде есть Behind или cut — нужен \"cutout\": true (человек без фона)")
+    if re.search(r"Math\.random|Date\.now|new Date\(", text):
+        bad.append("Effect.tsx: случайные числа и часы дают мерцание, кадр считается только из времени ролика")
+    return bad, card
+
+
+def save(src: Path, preview: Path | None, replace: bool) -> int:
+    bad, _ = validate(src)
+    if not preview or not preview.is_file():
+        bad.append("нужно превью: --preview <mp4> (scripts/effect_preview.py)")
+    dst = own_dir() / src.name
+    if dst.exists() and not replace:
+        bad.append(f"{dst} уже есть: другое имя или --replace, если пользователь просил заменить")
+    if bad:
+        print("\n".join(f"ОШИБКА: {b}" for b in bad))
+        return 1
+    try:
+        old = dst.with_name(f".{src.name}.old")
+        shutil.rmtree(old, ignore_errors=True)
+        if dst.exists():
+            dst.rename(old)
+        shutil.copytree(src, dst)
+        shutil.copy2(preview, dst / "preview.mp4")
+        shutil.rmtree(old, ignore_errors=True)
+    except OSError as e:
+        print(f"ОШИБКА: не записать в {own_dir()} ({e}). Нужно разрешение на запись в эту папку")
+        return 1
+    print(f"Сохранён: {dst}")
+    return 0
+
+
+def archive(name: str, on: bool) -> int:
+    f = own_dir() / name / "effect.json"
+    if not re.fullmatch(r"[a-z][a-z0-9-]*", name) or not f.is_file():
+        print(f"ОШИБКА: эффекта пользователя «{name}» нет в {own_dir()}")
+        return 1
+    card = json.loads(f.read_text(encoding="utf-8-sig"))
+    card["archived"] = on
+    f.write_text(json.dumps(card, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    print(f"{name}: {'в архиве' if on else 'снова в списке'}")
+    return 0
 
 
 def load(folder: Path) -> tuple[dict, list]:
@@ -187,15 +302,30 @@ def main() -> int:
             s.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--folder", type=Path, help="папка ролика")
-    ap.add_argument("--list", action="store_true", help="показать библиотеку с пометками")
+    ap.add_argument("--list", action="store_true", help="все эффекты, по строке")
+    ap.add_argument("--show", nargs="+", metavar="ИМЯ", help="параметры выбранных эффектов")
+    ap.add_argument("--save", type=Path, metavar="ПАПКА", help="сохранить эффект пользователя")
+    ap.add_argument("--preview", type=Path, help="превью для --save")
+    ap.add_argument("--replace", action="store_true", help="заменить эффект пользователя с тем же именем")
+    ap.add_argument("--archive", metavar="ИМЯ")
+    ap.add_argument("--restore", metavar="ИМЯ")
     a = ap.parse_args()
-    if a.list:
-        print(catalogue())
+    if a.save:
+        return save(a.save.resolve(), a.preview, a.replace)
+    if a.archive or a.restore:
+        return archive(a.archive or a.restore, bool(a.archive))
+    if a.list or a.show:
+        lib = library()
+        unknown = [n for n in a.show or [] if n not in lib]
+        if unknown:
+            print(f"ОШИБКА: нет {', '.join(unknown)}; есть {', '.join(lib)}")
+            return 1
+        print(listing(lib) if a.list else "\n\n".join(details(lib, n) for n in a.show))
         return 0
     if not a.folder:
-        ap.error("нужен --folder или --list")
+        ap.error("нужен --folder, --list, --show или --save")
     try:
-        errors, advice, report = check(*load(a.folder))
+        errors, advice, report = check(*load(a.folder), library(project_of(a.folder)))
     except (OSError, ValueError, KeyError) as e:
         print(f"ОШИБКА: не прочитать раскадровку или слова: {e!r}", file=sys.stderr)
         return 1

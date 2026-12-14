@@ -29,6 +29,11 @@ export type EffectDef = {
   Behind?: React.FC<{c: FxCtx}>;
   // Over the person, under captions.
   Front?: React.FC<{c: FxCtx}>;
+  // Instead of the room: "Under" is drawn below the person layer, "room" is the style of that layer (clip it, move it, hide it),
+  // "cut" - of the person without background over it. Needs the cut-out, like Behind. A clip with alpha has no room: it gets "cut".
+  Under?: React.FC<{c: FxCtx}>;
+  room?: (c: FxCtx) => React.CSSProperties;
+  cut?: (c: FxCtx) => React.CSSProperties;
 };
 
 export const num = (c: FxCtx, key: string, fallback: number): number => {

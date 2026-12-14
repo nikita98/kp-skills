@@ -220,9 +220,9 @@ topics/<topic>/videos/<date>_<slug>/
    "avatar_layout": "full|bottom|circle|card|background|hidden", "captions": true,
    "media": {"asset": "a07", "fit": "cover|contain", "trim": 0, "zoom": 1.08, "focus_x": 0.5, "focus_y": 0.5,
              "volume_db": null},
-   "effects": [{"name": "punch-in|text-behind|title|graph|checklist|phone|orbit|comment", "at_word": 8, "to_word": 12, "text": "ХОББИ"}]}]}
+   "effects": [{"name": "text-behind", "at_word": 8, "to_word": 12, "text": "ХОББИ"}]}]}
 ```
-`"voice": "none"` — ролик без голоса (музыка и плашки): нет `voice.wav` и `words.json`, длительность — до конца последней сцены, `on_screen[].at` — в секундах. `effects` — готовые эффекты сцены (`effects.md`). `media` — настоящее фото или видео сцены из `assets/` (шаблон, `Footage`; `montage.md`, «Реальные фото и видео»). `clip` — вставка из чужого ролика (`footage.py clip`).
+`"voice": "none"` — ролик без голоса (музыка и плашки): нет `voice.wav` и `words.json`, длительность — до конца последней сцены, `on_screen[].at` — в секундах. `effects` — эффекты сцены (`effects.md`; имена — `scripts/effects.py --list`). `media` — настоящее фото или видео сцены из `assets/` (шаблон, `Footage`; `montage.md`, «Реальные фото и видео»). `clip` — вставка из чужого ролика (`footage.py clip`).
 Уровни в дБ — относительно голоса. `transition_in: "brand"` — фирменный переход из `kit`. `captions: false` скрывает субтитры в сцене. `shot` — что главное в кадре сцены, по нему считаются доли экранного времени (`scripts/shares.py`, `storyboard.md`): `image` — статичные картинки (фото, скриншоты, иллюстрации), `product` — кадры товара, `broll` — видео-перебивки, `overlay` — графика поверх человека на фоне (`avatar_layout: "background"`: во весь кадр, затемнён по `kit.avatar.background_dim`, графика сцены — в `Front`). `cover` — обложка (`npm run cover`): текст хука, `*слово*` — акцентом, кадр аватара на секунде `at`.
 
 ## assets/assets.json
@@ -322,3 +322,6 @@ topics/vyshivka/videos/2026-12-10_process/out/final_v2.mp4, storyboard/storyboar
 ## Не проверено
 ## Замены и ограничения
 ```
+
+## ~/.kp-video/effects/<имя>/
+Эффект пользователя, общий для всех проектов компьютера: `effect.json` (название, когда брать, пометки, параметры), `Effect.tsx` (код), `preview.mp4`. Поля и порядок — `effects-add.md`; пишет `scripts/effects.py --save`. `"archived": true` — убран из списка. В проект (`remotion/src/effects/user/<имя>/`) его копирует `npm run sync`, если эффект стоит в раскадровке.

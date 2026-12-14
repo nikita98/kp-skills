@@ -14,7 +14,7 @@
 
 MediaPipe models are downloaded on first use and are not part of this repository.
 
-## Фото в превью `assets/effects/orbit.mp4`
+## Фото в превью `assets/effects/orbit.mp4`, `picture.mp4`, `sticker.mp4`
 Найдены через Openverse и Wikimedia Commons, авторы и лицензии — на страницах:
 - Pork-cutlet.jpg: https://commons.wikimedia.org/wiki/File:Pork-cutlet.jpg
 - Cutlet Pork Fillet with Franch Fries on Sizzling Plate.jpg: https://commons.wikimedia.org/wiki/File:Cutlet_Pork_Fillet_with_Franch_Fries_on_Sizzling_Plate.jpg
