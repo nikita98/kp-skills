@@ -32,7 +32,7 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from shared import keys_file, read_keys  # noqa: E402
+from shared import keys_file, read_keys, scrapecreators_base  # noqa: E402
 
 UA = "kp-video-keys/1.0"
 
@@ -214,7 +214,10 @@ def check(name: str, value: str) -> tuple[bool, str]:
                 return True, "ключ Buffer работает; права загрузки проверяются при публикации"
             return False, "Buffer не подтвердил доступ к аккаунту: проверьте права ключа"
     elif name == "SCRAPECREATORS_API_KEY":
-        code, d = get_json("https://api.scrapecreators.com/v1/account/credit-balance", {"x-api-key": value})
+        base = scrapecreators_base(value)
+        if not base:
+            return False, "ключ из бота курса, но адрес сервера курса не задан (KP_CREDITS_URL)"
+        code, d = get_json(base + "/v1/account/credit-balance", {"x-api-key": value})
         if code == 200 and isinstance(d, dict):
             return True, f"ключ работает; кредитов: {d.get('creditCount')}"
     elif name == "PIXABAY_API_KEY":

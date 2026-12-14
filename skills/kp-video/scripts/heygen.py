@@ -506,7 +506,8 @@ def cmd_upload_list(a) -> None:
             die(f"{s['id']}: нет файла {wav}")
         files.append({"filename": wav.name, "content_type": mimetypes.guess_type(wav.name)[0] or "audio/wav",
                       "size_bytes": wav.stat().st_size})
-        plan.append({"id": s["id"], "avatarId": look, "engine": s.get("engine") or a.engine,
+        engine = s.get("engine") or a.engine
+        plan.append({"id": s["id"], "avatarId": look, "engine": {"type": engine} if isinstance(engine, str) else engine,
                      "motionPrompt": s.get("motion_prompt") or a.motion_prompt, "duration": s["duration"]})
     secs = sum(p["duration"] for p in plan)
     print(f"Аватар: {len(plan)} клипов, {secs:.1f} с видео (кредиты подписки HeyGen).")
@@ -610,7 +611,8 @@ def main() -> None:
     p.add_argument("--segments", required=True)
     p.add_argument("--look", help="образ по умолчанию; поле look отрезка его перекрывает")
     p.add_argument("--motion-prompt", help="жесты текстом; поле motion_prompt отрезка перекрывает")
-    p.add_argument("--engine", help="по умолчанию решает HeyGen (Avatar 6 Turbo); поле engine отрезка перекрывает")
+    p.add_argument("--engine", default="heygen-avatar-6-turbo",
+                   help="движок аватара, по умолчанию Avatar 6 Turbo; поле engine отрезка перекрывает")
     p.add_argument("--only")
     p.add_argument("--allow-long", action="store_true",
                    help="разрешить отрезки длиннее 60%% озвучки (пользователь просит аватар почти на весь ролик)")

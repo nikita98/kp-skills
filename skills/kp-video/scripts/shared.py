@@ -93,6 +93,17 @@ def load_keys() -> None:
         os.environ.setdefault(k, v)
 
 
+COURSE_KEY = "kpc_"  # key from the course's Telegram bot: ScrapeCreators through the course server
+COURSE_URL = ""  # address of that server; KP_CREDITS_URL (environment or keys.env) overrides it
+
+
+def scrapecreators_base(key: str) -> str:
+    """Where requests with this key go. Empty string: a course key, but the server address is not set."""
+    if not key.startswith(COURSE_KEY):
+        return "https://api.scrapecreators.com"
+    return (os.environ.get("KP_CREDITS_URL") or read_keys().get("KP_CREDITS_URL") or COURSE_URL).rstrip("/")
+
+
 def venv_python() -> Path:
     v = kp_home() / "venv"
     return v / ("Scripts/python.exe" if os.name == "nt" else "bin/python")

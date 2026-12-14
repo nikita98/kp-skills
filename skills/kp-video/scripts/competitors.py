@@ -62,7 +62,6 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-SC_BASE = "https://api.scrapecreators.com"
 YT_BASE = "https://www.googleapis.com/youtube/v3"
 UA = "kp-video-competitors/1.0"
 
@@ -133,8 +132,13 @@ def sc(path, **params):
         sys.exit("Free mode (--free): ScrapeCreators is not used. Free search covers YouTube only "
                  "(with YOUTUBE_API_KEY or without a key); Instagram and TikTok need ScrapeCreators credits.")
     params = {k: v for k, v in params.items() if v not in (None, "")}
-    url = SC_BASE + path + ("?" + urllib.parse.urlencode(params) if params else "")
-    return http_get(url, {"x-api-key": need("SCRAPECREATORS_API_KEY")})
+    from shared import scrapecreators_base  # a key from the course bot goes through the course server
+    key = need("SCRAPECREATORS_API_KEY")
+    base = scrapecreators_base(key)
+    if not base:
+        sys.exit("The key is from the course bot, but the course server address is not set (KP_CREDITS_URL).")
+    url = base + path + ("?" + urllib.parse.urlencode(params) if params else "")
+    return http_get(url, {"x-api-key": key})
 
 
 def yt(path, **params):
