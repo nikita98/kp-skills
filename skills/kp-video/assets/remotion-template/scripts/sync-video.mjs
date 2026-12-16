@@ -15,7 +15,9 @@
 // Writes public/<video_id>/meta.json: voice duration, clip sizes, loudness (LUFS) of audio files.
 // Writes src/lib/fonts.generated.ts: imports of the brand fonts (checks cyrillic subset).
 // Safe to run again after any change in the video folder: unchanged files are skipped.
+// Stops (exit 4) if a file approved at a checkpoint changed since (progress.json -> checkpoints.*.files, guard.py).
 import {spawnSync} from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -137,6 +139,25 @@ if (args.help || args.positional.length !== 1) {
 
 const videoDir = path.resolve(args.positional[0]);
 if (!fs.existsSync(videoDir) || !fs.statSync(videoDir).isDirectory()) die(`not a folder: ${videoDir}`);
+
+// Approved files (guard.py approve) must be unchanged: another chat may have overwritten them.
+{
+  const prog = (() => { try { return JSON.parse(fs.readFileSync(path.join(videoDir, 'progress.json'), 'utf8')); } catch { return null; } })();
+  const bad = [];
+  for (const [point, cp] of Object.entries(prog?.checkpoints ?? {})) {
+    if (!cp || cp.status === 'pending' || cp.status === 'skipped') continue;
+    for (const [rel, want] of Object.entries(cp.files ?? {})) {
+      const f = path.join(videoDir, rel);
+      if (!fs.existsSync(f)) bad.push(`${point}: ${rel} — файла нет`);
+      else if (crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex') !== want) bad.push(`${point}: ${rel} — изменён после утверждения`);
+    }
+  }
+  if (bad.length) {
+    console.error(`Стоп перед sync: утверждённые файлы изменились:\n  ${bad.join('\n  ')}\n` +
+      'Дальше не иди: скажи пользователю. Пользователь сам просил переделать — guard.py reset --point <точка>, затем утверждение заново.');
+    process.exit(4);
+  }
+}
 // <project>/topics/<topic>/videos/<folder>: the topic goes into the id, so videos of different
 // topics with the same date and slug do not collide in the one Remotion project.
 const folder = path.basename(videoDir);

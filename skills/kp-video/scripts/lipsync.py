@@ -33,6 +33,9 @@ import sys
 import urllib.request
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from guard import protect, require_unchanged  # noqa: E402  approved files are checked by the script itself
+
 MODEL_URL = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/latest/face_landmarker.task"
 FOREHEAD, CHIN = 10, 152  # face mesh points, to pick the largest face
 MAX_LAG_S = 0.5
@@ -255,6 +258,7 @@ def cmd_clip(a) -> int:
 
 def cmd_video(a) -> int:
     d = Path(a.folder)
+    require_unchanged(d, "проверка губ")
     sp = d / "avatar" / "segments.json"
     voice = d / "audio" / "voice.wav"
     for p in (sp, voice):

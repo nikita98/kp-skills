@@ -20,6 +20,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from guard import protect, require_unchanged  # noqa: E402  approved files are checked by the script itself
+
 HERE = Path(__file__).resolve().parent
 CRITICAL = {"duration", "resolution", "fps", "video_codec", "audio_codec", "loudness_i", "true_peak"}
 MIN_LIP_S = 2.0
@@ -61,6 +64,7 @@ def main() -> int:
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args()
     folder = a.folder.resolve()
+    require_unchanged(folder, "проверка готового ролика")
     video = (folder / a.video if a.video and not a.video.is_absolute() else a.video) or newest_final(folder)
     if not video or not video.is_file():
         print(f"ОШИБКА: нет готового ролика (out/final_vN.mp4) в {folder}", file=sys.stderr)

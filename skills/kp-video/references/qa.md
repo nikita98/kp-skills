@@ -27,8 +27,9 @@
 - Звук на слух — только пользователь: попроси прослушать и назови места, где есть риск (числа, бренды, переходы музыки).
 
 ## Кадры (для разбора референсов и своих роликов)
+`frames/NNN.jpg` — кадры планов от `rhythm.py`; посекундные кадры — `frames/sec_NNN.jpg`, чтобы не затереть их.
 ```
-ffmpeg -i ref.mp4 -vf "fps=1,scale=360:-1" frames/%03d.jpg
+ffmpeg -i ref.mp4 -vf "fps=1,scale=360:-1" frames/sec_%03d.jpg
 ffmpeg -i ref.mp4 -vf "fps=1/2,scale=180:-1,tile=8x4" -frames:v 1 sheet.png
 ```
 

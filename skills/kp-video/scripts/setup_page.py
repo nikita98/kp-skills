@@ -58,6 +58,11 @@ BRIEF_KEYS = {"tone": "Обращение", "cta": "CTA", "retention": "Прав
               "avatar_share": "Аватар на экране", "remotion_skills": "Скиллы Remotion"}
 # Written to topic.md when a topic is given; any other key already present in topic.md also goes there.
 TOPIC_KEYS = {"cta", "rhythm"}
+# Section "О проекте": start questions in one place (key -> label, file). Empty answers are not written.
+ABOUT_KEYS = {"expert": ("Эксперт", "brief"), "accounts": ("Аккаунты", "brief"), "search": ("Поиск", "brief"),
+              "niche": ("Ниша", "topic"), "product": ("Продукт", "topic"), "audience": ("Аудитория", "topic"),
+              "goal": ("Цель роликов", "topic"), "platforms": ("Площадки", "topic"),
+              "style_authors": ("Авторы, стиль и монтаж", "topic"), "story_authors": ("Авторы, сюжеты", "topic")}
 HEX = re.compile(r"^#[0-9A-Fa-f]{6}$")
 
 
@@ -119,7 +124,11 @@ def current_from_project(project: Path, palettes: list, pairs: list, tdir: Path 
     if not brand and not brief:
         return None
     kit = brand.get("kit", {})
-    cur: dict = {"style": {}, "delivery": {}, "captions": {}, "kit": {}, "brief": {}}
+    cur: dict = {"style": {}, "delivery": {}, "captions": {}, "kit": {}, "brief": {}, "about": {}}
+    for key, (label, _) in ABOUT_KEYS.items():
+        v = brief_value(brief, label)
+        if v:
+            cur["about"][key] = v.split()[0].lower() if key == "search" else v
     if brand.get("palette"):
         cur["style"]["palette_id"] = next((p["id"] for p in palettes if p["colors"] == brand["palette"]), "brand")
     if brand.get("fonts"):
@@ -209,7 +218,9 @@ def cmd_prepare(a) -> None:
 
 def cmd_apply(a) -> None:
     project = Path(a.project)
-    raw = sys.stdin.read() if a.settings == "-" else Path(a.settings).read_text(encoding="utf-8-sig")
+    # stdin as bytes: on Windows the console code page would garble Cyrillic
+    raw = (sys.stdin.buffer.read().decode("utf-8-sig") if a.settings == "-"
+           else Path(a.settings).read_text(encoding="utf-8-sig"))
     try:
         s = json.loads(raw[raw.find("{"): raw.rfind("}") + 1])
     except json.JSONDecodeError as e:
@@ -274,8 +285,17 @@ def cmd_apply(a) -> None:
         tp.parent.mkdir(parents=True, exist_ok=True)
         docs[tp] = read_text(tp) or f"# Тема: {a.topic}\n"
     has = lambda text, label: re.search(rf"^[-*]?\s*{re.escape(label)}\s*:", text, re.M)
+    ab = s.get("about") or {}
+    labels = dict(BRIEF_KEYS)
+    for key, (label, where) in ABOUT_KEYS.items():
+        v = ab.get(key)
+        v = ", ".join(v) if isinstance(v, list) else " ".join(str(v or "").split())
+        if v:
+            values[key], labels[key] = v, label
+            if where == "topic":
+                TOPIC_KEYS.add(key)
     for key, val in values.items():
-        label = BRIEF_KEYS[key]
+        label = labels[key]
         target = tp if tp and (key in TOPIC_KEYS or has(docs[tp], label)) else brp
         text = docs[target]
         line = f"- {label}: {val}"
@@ -292,7 +312,10 @@ def cmd_apply(a) -> None:
     for rel in missing:
         print(f"НЕТ ФАЙЛА ШРИФТА: {project / rel} — попроси пользователя положить его туда (или прислать в чат); без него npm run sync остановится.")
     for key, val in values.items():
-        print(f"  {BRIEF_KEYS[key]}: {val}")
+        print(f"  {labels[key]}: {val}")
+    empty = [ABOUT_KEYS[k][0] for k in ABOUT_KEYS if k not in values]
+    if empty:
+        print("Не заполнено в «О проекте» (спроси одним сообщением, если нужно для текущего этапа): " + ", ".join(empty))
 
 
 def main() -> None:

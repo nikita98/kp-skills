@@ -52,6 +52,10 @@
   .row label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
   input[type=text] { font: inherit; padding: 6px 9px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: inherit; min-width: 220px; }
   input[type=range] { width: 180px; }
+  .fields { display: grid; gap: 10px; margin: 10px 0; }
+  .fields label { display: grid; gap: 4px; }
+  .fields input, .fields textarea, .fields select { width: 100%; min-width: 0; font: inherit; padding: 6px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: inherit; }
+  .fields textarea { min-height: 56px; resize: vertical; }
   .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
   .seg button { border: 0; background: transparent; color: inherit; font: inherit; padding: 6px 12px; cursor: pointer; }
   .seg button[aria-pressed="true"] { background: var(--pick); color: var(--panel); }
@@ -82,10 +86,32 @@
 <body>
 <header>
   <h1>Настройки роликов<span id="proj"></span></h1>
-  <p>Выберите стиль и подачу — превью справа меняется сразу. В конце нажмите «Готово».</p>
+  <p>Заполните «О проекте» — это ответы на вопросы агента, все сразу. Стиль и подачу можно выбрать сейчас или после исследования; превью справа меняется сразу. В конце нажмите «Готово».</p>
 </header>
 <main>
   <div>
+    <section id="about">
+      <h2>О проекте</h2>
+      <p class="hint">Всё необязательно: пустое агент спросит потом или возьмёт по умолчанию. Уже записанное подставлено.</p>
+      <div class="fields">
+        <label>Кто вы и в чём эксперт<input type="text" id="aExpert" placeholder="Например: стоматолог, 10 лет практики"></label>
+        <label>Ниша<input type="text" id="aNiche"></label>
+        <label>Продукт или услуга, к которой ведут ролики<input type="text" id="aProduct"></label>
+        <label>Аудитория<input type="text" id="aAudience" placeholder="Кто смотрит"></label>
+        <label>Цель роликов<input type="text" id="aGoal" placeholder="Подписчики, заявки, продажи"></label>
+      </div>
+      <div class="row"><span>Площадки:</span>
+        <label><input type="checkbox" id="plReels"> Reels</label>
+        <label><input type="checkbox" id="plShorts"> Shorts</label>
+        <label><input type="checkbox" id="plTikTok"> TikTok</label>
+      </div>
+      <div class="fields">
+        <label>Ваши аккаунты (ссылки)<textarea id="aAccounts" placeholder="Чтобы не повторять темы и знать, куда публиковать"></textarea></label>
+        <label>Авторы, у которых нравится монтаж и стиль (ссылки)<textarea id="aStyleAuthors" placeholder="Темы у них могут быть любые"></textarea></label>
+        <label>Авторы, у которых нравятся сюжеты и подача (ссылки)<textarea id="aStoryAuthors" placeholder="С них начнётся поиск конкурентов"></textarea></label>
+        <label>Поиск конкурентов<select id="aSearch"><option value="">Решу потом</option><option value="платный">Платный: Instagram, TikTok, YouTube (ScrapeCreators, 1 кредит за запрос)</option><option value="бесплатный">Бесплатный: только YouTube Shorts</option></select></label>
+      </div>
+    </section>
     <section>
       <h2>Цвета</h2>
       <p class="hint">Палитра фона, плашек и акцента.</p>
@@ -197,6 +223,7 @@ const TONES = [{id: "ты", name: "На «ты»"}, {id: "вы", name: "На «�
 
 let O = FALLBACK;
 const S = {
+  about: {expert: "", niche: "", product: "", audience: "", goal: "", platforms: [], accounts: "", style_authors: "", story_authors: "", search: ""},
   palette: null, fonts: null, layout: "full", share: 30,
   captions: {enabled: true, size: 84, mode: "phrase", uppercase: true, highlight: true},
   tag: {enabled: false, name: "", role: ""}, transition: true, intro: false, outro: false, outroTitle: "",
@@ -447,6 +474,7 @@ function settings() {
   return {
     kp_settings: 1,
     project: O.project || "",
+    about: {...S.about, platforms: [...S.about.platforms]},
     style: Object.assign({palette_id: S.palette.id, palette: S.palette.colors, fonts_id: S.fonts.id, fonts: S.fonts.fonts},
       S.fonts.id === "custom" ? {font_files: {...S.customFonts.files}, fonts_cyrillic: {...S.customFonts.check}} : {}),
     delivery: {avatar_layout: S.layout, avatar_share: S.layout === "hidden" ? 0 : S.share},
@@ -464,6 +492,12 @@ function settings() {
 function bind() {
   const chk = (id, get, set) => { $(id).checked = get(); $(id).onchange = e => { set(e.target.checked); update(); }; };
   const txt = (id, get, set) => { $(id).value = get(); $(id).oninput = e => { set(e.target.value); update(); }; };
+  [["aExpert", "expert"], ["aNiche", "niche"], ["aProduct", "product"], ["aAudience", "audience"], ["aGoal", "goal"],
+   ["aAccounts", "accounts"], ["aStyleAuthors", "style_authors"], ["aStoryAuthors", "story_authors"], ["aSearch", "search"]]
+    .forEach(([id, key]) => txt(id, () => S.about[key], v => S.about[key] = v));
+  [["plReels", "Reels"], ["plShorts", "Shorts"], ["plTikTok", "TikTok"]].forEach(([id, name]) =>
+    chk(id, () => S.about.platforms.includes(name), v => {
+      S.about.platforms = S.about.platforms.filter(x => x !== name); if (v) S.about.platforms.push(name); }));
   $("share").value = S.share; $("share").oninput = e => { S.share = +e.target.value; update(); };
   chk("capOn", () => S.captions.enabled, v => S.captions.enabled = v);
   chk("capUpper", () => S.captions.uppercase, v => S.captions.uppercase = v);
@@ -500,6 +534,13 @@ function bind() {
 
 function applyCurrent(c) {
   if (!c) return;
+  if (c.about) {
+    Object.assign(S.about, c.about);
+    if (typeof S.about.platforms === "string") {
+      const v = S.about.platforms.toLowerCase();
+      S.about.platforms = [/reels|instagram/.test(v) && "Reels", /shorts|youtube/.test(v) && "Shorts", /tiktok/.test(v) && "TikTok"].filter(Boolean);
+    }
+  }
   if (c.style) {
     S.palette = O.palettes.find(p => p.id === c.style.palette_id) || S.palette;
     S.fonts = O.font_pairs.find(p => p.id === c.style.fonts_id) || S.fonts;

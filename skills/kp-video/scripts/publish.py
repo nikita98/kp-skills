@@ -32,6 +32,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from guard import protect, require_unchanged  # noqa: E402  approved files are checked by the script itself
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from shared import load_keys  # noqa: E402
 
 PLATFORMS = ["youtube", "instagram", "tiktok"]
@@ -293,6 +296,7 @@ def cmd_status(a) -> int:
 
 def cmd_post(a) -> int:
     folder = a.folder.resolve()
+    require_unchanged(folder, "публикация")
     pj = folder / "publish" / "post.json"
     try:
         post = json.loads(pj.read_text(encoding="utf-8"))

@@ -10,6 +10,11 @@
   python guard.py approve <video_dir> --point C --file audio/voice.wav --file audio/words.json
                                                                                SHA-256 of approved files -> progress.json
   python guard.py verify  <video_dir>                                          exit 4 if an approved file changed or is missing
+  python guard.py reset   <video_dir> --point C --note "переозвучка по просьбе"   point back to pending, its hashes dropped
+                                                                               (only when the user asked to redo it)
+
+The scripts that spend credits, overwrite approved files or render/publish call verify themselves
+(require_unchanged / protect below): a forgotten verify by the agent no longer lets a changed file through.
 
 Lock: <video_dir>/.kp-lock.json (token, note, since, updated). A lock untouched for --stale-hours (default 3)
 is reported as stale, but is still taken over only with --steal. Hashes: progress.json ->
@@ -134,41 +139,137 @@ def sha256(p: Path) -> str:
     return h.hexdigest()
 
 
-def cmd_approve(a) -> int:
-    d = video_dir(a.video)
+def log_entry(prog: dict, note: str) -> None:
+    prog.setdefault("log", []).append({"at": now(), "stage": prog.get("stage", ""), "note": note})
+
+
+def approve_files(d: Path, point: str, rels: list[str], what: str = "") -> dict:
+    """Mark the point approved and store SHA-256 of its files in progress.json; returns {rel: sha}."""
     pp = d / "progress.json"
     prog = read_json(pp)
     if prog is None:
         sys.exit(f"нет или не читается {pp}")
     files = {}
-    for rel in a.file:
+    for rel in rels:
         p = d / rel
         if not p.is_file():
             sys.exit(f"нет файла {p}")
         files[Path(rel).as_posix()] = sha256(p)
-    cp = prog.setdefault("checkpoints", {}).setdefault(a.point, {})
-    cp.setdefault("files", {}).update(files)
+    cp = prog.setdefault("checkpoints", {}).setdefault(point, {})
+    cp["status"] = "approved"
+    cp["at"] = now()[:10]
+    if what:
+        cp["what"] = what
+    if files:
+        cp.setdefault("files", {}).update(files)
+    log_entry(prog, f"точка {point} утверждена" + (f": {what}" if what else ""))
     write_json(pp, prog)
-    for k, v in files.items():
-        print(f"{a.point}: {k} {v[:12]}…")
-    return 0
+    return files
 
 
-def cmd_verify(a) -> int:
-    d = video_dir(a.video)
+def changed_files(d: Path) -> tuple[list[str], int]:
+    """Approved files that changed or vanished. Points set back to pending (reset) are not checked."""
     prog = read_json(d / "progress.json") or {}
     bad, n = [], 0
     for point, cp in (prog.get("checkpoints") or {}).items():
-        for rel, want in ((cp or {}).get("files") or {}).items():
+        cp = cp or {}
+        if cp.get("status") in ("pending", "skipped"):
+            continue
+        for rel, want in (cp.get("files") or {}).items():
             n += 1
             p = d / rel
             if not p.is_file():
                 bad.append(f"{point}: {rel} — файла нет")
             elif sha256(p) != want:
                 bad.append(f"{point}: {rel} — изменён после утверждения")
+    return bad, n
+
+
+def find_video_dir(path: str | Path) -> Path | None:
+    """The video folder (the one with progress.json) that holds path, or None."""
+    p = Path(path).resolve()
+    for d in [p] + list(p.parents):
+        if (d / "progress.json").is_file():
+            return d
+        if d.name == "videos" or (d / "topics").is_dir():
+            break
+    return None
+
+
+CHANGED_MSG = ("\nДальше не иди: скажи пользователю, что изменилось. Возможно, файл перезаписал другой чат "
+               "(guard.py list). Пользователь сам просил переделать — guard.py reset --point <точка>, затем утверждение заново.")
+
+
+def _stop(msg: str) -> None:
+    try:
+        sys.stderr.reconfigure(encoding="utf-8")
+    except Exception:
+        pass
+    print(msg, file=sys.stderr)
+    sys.exit(4)
+
+
+def require_unchanged(path: str | Path, what: str) -> None:
+    """Called by other scripts before credits, sync, render, check or publishing: exit 4 if an approved file changed."""
+    d = find_video_dir(path)
+    if d is None:
+        return
+    bad, _ = changed_files(d)
     if bad:
-        print("Утверждённые файлы изменились:\n  " + "\n  ".join(bad) +
-              "\nДальше не иди: скажи пользователю. Возможно, файл перезаписал другой чат (guard.py list).")
+        _stop(f"Стоп перед «{what}»: утверждённые файлы изменились:\n  " + "\n  ".join(bad) + CHANGED_MSG)
+
+
+def protect(path: str | Path, targets: list[Path], what: str) -> None:
+    """Called by scripts that write files: exit 4 instead of overwriting a file of an approved point."""
+    d = find_video_dir(path)
+    if d is None:
+        return
+    prog = read_json(d / "progress.json") or {}
+    hit = []
+    for t in targets:
+        try:
+            rel = Path(t).resolve().relative_to(d).as_posix()
+        except ValueError:
+            continue
+        for point, cp in (prog.get("checkpoints") or {}).items():
+            cp = cp or {}
+            if cp.get("status") == "approved" and rel in (cp.get("files") or {}):
+                hit.append(f"{point}: {rel}")
+    if hit:
+        _stop(f"Стоп: «{what}» перезапишет утверждённые файлы:\n  " + "\n  ".join(hit) +
+              "\nПеределать их можно только по просьбе пользователя: guard.py reset --point <точка> --note \"...\", "
+              "затем снова показать результат и ждать «да».")
+
+
+def cmd_approve(a) -> int:
+    files = approve_files(video_dir(a.video), a.point, a.file or [], a.what or "")
+    print(f"{a.point}: утверждена")
+    for k, v in files.items():
+        print(f"{a.point}: {k} {v[:12]}…")
+    return 0
+
+
+def cmd_reset(a) -> int:
+    d = video_dir(a.video)
+    pp = d / "progress.json"
+    prog = read_json(pp)
+    if prog is None:
+        sys.exit(f"нет или не читается {pp}")
+    cp = prog.setdefault("checkpoints", {}).setdefault(a.point, {})
+    old = cp.pop("files", None)
+    cp["status"] = "pending"
+    cp.pop("at", None)
+    log_entry(prog, f"точка {a.point} снова pending: {a.note}")
+    write_json(pp, prog)
+    print(f"{a.point}: pending" + (f", сняты контрольные суммы: {', '.join(old)}" if old else "") +
+          ". Новую версию снова покажи пользователю и жди «да».")
+    return 0
+
+
+def cmd_verify(a) -> int:
+    bad, n = changed_files(video_dir(a.video))
+    if bad:
+        print("Утверждённые файлы изменились:\n  " + "\n  ".join(bad) + CHANGED_MSG)
         return 4
     print(f"ok: утверждённые файлы без изменений ({n})" if n else "Утверждённых файлов с контрольной суммой нет.")
     return 0
@@ -194,13 +295,18 @@ def main() -> int:
     p.add_argument("--stale-hours", type=float, default=3)
     p = sub.add_parser("approve")
     p.add_argument("video")
-    p.add_argument("--point", required=True, choices=list("ABCDE"))
-    p.add_argument("--file", action="extend", nargs="+", required=True, help="пути от папки ролика: --file a b c или --file a --file b")
+    p.add_argument("--point", required=True, choices=list("ABCDEF"))
+    p.add_argument("--file", action="extend", nargs="+", help="пути от папки ролика: --file a b c или --file a --file b")
+    p.add_argument("--what", help="что утверждено, коротко: «идея #8, brand.json v1»")
+    p = sub.add_parser("reset")
+    p.add_argument("video")
+    p.add_argument("--point", required=True, choices=list("ABCDEF"))
+    p.add_argument("--note", required=True, help="почему: что попросил пользователь")
     p = sub.add_parser("verify")
     p.add_argument("video")
     a = ap.parse_args()
     return {"take": cmd_take, "check": cmd_check, "release": cmd_release, "list": cmd_list,
-            "approve": cmd_approve, "verify": cmd_verify}[a.cmd](a)
+            "approve": cmd_approve, "reset": cmd_reset, "verify": cmd_verify}[a.cmd](a)
 
 
 if __name__ == "__main__":

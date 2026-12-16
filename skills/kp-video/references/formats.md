@@ -30,7 +30,7 @@
         accounts.json    ролики аккаунтов с просмотрами и выбросами (account-videos `--out`)
         table.md         таблица выбросов (table `--out`)
         research.md      разбор лучших роликов
-    refs/<platform>_<id>/   скачанный ролик-образец: video.mp4, субтитры, frames/, rhythm.json, rhythm.md, meta.json;
+    refs/<platform>_<id>/   скачанный ролик-образец: video.mp4, субтитры, frames/, rhythm.json, rhythm.md, meta.json, analysis.md (разбор ролика);
                          одна копия на ролик для всех снимков, не удалять
     ideas.json           банк идей темы с отзывами пользователя
     videos/<YYYY-MM-DD>_<slug>/   ролик
@@ -87,7 +87,8 @@
 ## Папка ролика
 ```
 topics/<topic>/videos/<date>_<slug>/
-  progress.json          этап, контрольные точки A–E, утверждённые версии, журнал
+  progress.json          этап, контрольные точки A–E, утверждённые версии, журнал (scripts/progress.py)
+  work/<задача>/         черновики субагентов (rules.md, «Субагенты»); главный агент переносит нужное в папки ролика
   .kp-lock.json          какой чат ведёт ролик (scripts/guard.py): token, note, since, updated
   report.md              отчёт по итогам ролика
   script/                script_vN.md, script_vN.json
@@ -125,7 +126,7 @@ topics/<topic>/videos/<date>_<slug>/
   "log": [{"at": "2026-12-01T14:05", "stage": "script", "note": "v2: правки 1–3"}]
 }
 ```
-`files` — контрольные суммы утверждённых файлов, пишет `guard.py approve`, проверяет `guard.py verify`.
+Пишет и читает `scripts/progress.py` (`init`, `next`, `stage`, `point`); руками не правится. `files` — контрольные суммы утверждённых файлов, пишет `progress.py point … approved --file` (или `guard.py approve`); их проверяют `guard.py verify` и сами скрипты перед кредитами, sync, проверкой и публикацией. Точки со статусом `pending` и `skipped` не проверяются; `guard.py reset --point` возвращает точку в `pending` и снимает суммы.
 `log` — запись при каждом переходе этапа и правке, время до минут: по нему отчёт считает, сколько занял этап.
 `stage`: research → visual → ideas → script → voice → avatar → storyboard → test → final → done.
 `mode` — режим (`SKILL.md`, «Режимы»): `avatar` | `self` | `custom` (тогда `"scenario": "<slug>"` — файл `~/.kp-video/scenarios/<slug>.md`). `start` — как задана задача (`start.md`): `full` — с исследования; `topic` — тема задана, без банка идей; `fast` — по готовому сценарию, начинается со `script`. Пропущенная точка — `"status": "skipped"`. Точка `F` (публикация) — по желанию.

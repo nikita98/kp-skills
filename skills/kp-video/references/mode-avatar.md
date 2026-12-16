@@ -14,7 +14,6 @@
 - Звучание утверждается до генерации аватара.
 
 ## Аватар
-- Перед аватаром — `guard.py verify`.
 - **Аудио — целиком, видео аватара — только на говорящую голову.** Видео генерируй только на отрезки, где аватар в кадре (`--ranges` по сценам `avatar` и `overlay` по плану долей — около 30% озвучки); на монтажные участки не генерируй — это лишние кредиты. `heygen.py upload-list` откажет, если отрезки длиннее 60% озвучки; `--allow-long` — только если пользователь сам просит аватар почти на весь ролик.
 - Аватар обычно — в хуке, смысловых переходах и финале. Границы отрезков — по паузам в `words.json` не короче 0,2 с, разрез по середине паузы: `python scripts/heygen.py segments …`. Исходный WAV режется без изменения скорости и передаётся как готовое аудио (`audioAssetId`) для lip-sync; речь заново не генерируй. HeyGen Video Agent вместо монтажа в Remotion не используй.
 - Порядок: `heygen.py upload-list` → `create_asset_upload_batch` с его списком, ответ — в `avatar/upload_batch.json` → `heygen.py upload` (загружает файлы по выданным ссылкам, пишет `asset_id` в `segments.json`) → `complete_asset_batch`, `get_asset_batch` до готовности → `create_video_from_avatar` на каждый отрезок по плану из `upload-list` → `get_video` каждые 30 с до `completed` → `heygen.py clip --id vN --url <ссылка> --job <video_id>`.

@@ -13,6 +13,11 @@ any key (views and duration; approximate dates in search, none for account video
 Instagram and TikTok with views and dates; the user chooses (references/research.md).
 Without --free, YouTube goes: YOUTUBE_API_KEY -> ScrapeCreators (1 credit) -> yt-dlp if neither key is set.
 
+Cache: ScrapeCreators answers are kept in ~/.kp-video/cache/scrapecreators/ for --cache-hours (default 72,
+0 = off): the same request again (another video of the topic, a re-run after an error) costs no credit.
+--refresh (before the subcommand) asks again and overwrites the cached answer. The balance (credits) is never cached.
+download: a video already downloaded in another topic of the project (../<topic>/refs/) is copied, not fetched.
+
 Keys are read from the environment or from a .env file (--env, default: .env in the
 current directory or next to the repository root). Keys are never printed or written.
 
@@ -50,9 +55,11 @@ import argparse
 import subprocess
 import datetime as dt
 import glob
+import hashlib
 import json
 import os
 import re
+import shutil
 import signal
 import statistics
 import sys
@@ -125,9 +132,18 @@ def http_get(url, headers, timeout=90):
 
 
 FREE = False  # --free: ScrapeCreators is never called
+CACHE_HOURS = 72.0  # --cache-hours
+REFRESH = False  # --refresh
+CACHE_HITS = 0
+
+
+def cache_dir():
+    return os.path.join(os.environ.get("KP_HOME") or os.path.join(os.path.expanduser("~"), ".kp-video"),
+                        "cache", "scrapecreators")
 
 
 def sc(path, **params):
+    global CACHE_HITS
     if FREE:
         sys.exit("Free mode (--free): ScrapeCreators is not used. Free search covers YouTube only "
                  "(with YOUTUBE_API_KEY or without a key); Instagram and TikTok need ScrapeCreators credits.")
@@ -138,7 +154,29 @@ def sc(path, **params):
     if not base:
         sys.exit("The key is from the course bot, but the course server address is not set (KP_CREDITS_URL).")
     url = base + path + ("?" + urllib.parse.urlencode(params) if params else "")
-    return http_get(url, {"x-api-key": key})
+    use_cache = CACHE_HOURS > 0 and "credit-balance" not in path
+    # the key travels in a header, never in the URL, so the cache file name carries no secret
+    cfile = os.path.join(cache_dir(), hashlib.sha256(url.encode("utf-8")).hexdigest()[:32] + ".json")
+    if use_cache and not REFRESH and os.path.isfile(cfile) and \
+            time.time() - os.path.getmtime(cfile) < CACHE_HOURS * 3600:
+        try:
+            with open(cfile, encoding="utf-8") as f:
+                data = json.load(f)
+            CACHE_HITS += 1
+            return data
+        except (OSError, ValueError):
+            pass
+    data = http_get(url, {"x-api-key": key})
+    if use_cache:
+        try:
+            os.makedirs(cache_dir(), exist_ok=True)
+            tmp = cfile + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False)
+            os.replace(tmp, cfile)
+        except OSError:
+            pass
+    return data
 
 
 def yt(path, **params):
@@ -217,6 +255,9 @@ def emit(data, out):
     if isinstance(data, dict):
         # snapshot time: views change, the research index tells how fresh the data is
         data = {"fetched_at": dt.datetime.now().astimezone().isoformat(timespec="minutes"), **data}
+        if CACHE_HITS:
+            # answers taken from the cache are up to --cache-hours old and cost no credit
+            data = {"from_cache": CACHE_HITS, **data}
     text = json.dumps(data, ensure_ascii=False, indent=2)
     if out:
         d = os.path.dirname(out)
@@ -337,7 +378,8 @@ def search_accounts(a):
                 c = yt("/channels", part="snippet,statistics", id=",".join(ids))
                 for i in c.get("items", []):
                     sn = i.get("snippet", {})
-                    out.append({"platform": "youtube", "handle": sn.get("customUrl"), "name": sn.get("title"),
+                    out.append({"platform": "youtube", "handle": urllib.parse.unquote(sn.get("customUrl") or "").lstrip("@") or None,
+                                "name": sn.get("title"),
                                 "channel_id": i["id"],
                                 "followers": int(i["statistics"]["subscriberCount"])
                                 if not i["statistics"].get("hiddenSubscriberCount") else None,
@@ -345,7 +387,9 @@ def search_accounts(a):
         else:
             d = sc("/v1/youtube/search", query=a.query, type="channels")
             for ch in d.get("channels", []):
-                out.append({"platform": "youtube", "handle": ch.get("handle"), "name": ch.get("channelName"),
+                # ScrapeCreators returns Cyrillic handles URL-encoded: give account-videos the plain one
+                h = urllib.parse.unquote(ch.get("handle") or "").lstrip("@") or None
+                out.append({"platform": "youtube", "handle": h, "name": ch.get("channelName"),
                             "channel_id": ch.get("id"), "followers": ch.get("subscriberCountInt"),
                             "url": "https://www.youtube.com/channel/%s" % ch.get("id")})
     emit({"query": a.query, "platform": a.platform, "accounts": out[: a.limit]}, a.out)
@@ -694,8 +738,16 @@ def download(a):
             continue
         folder = os.path.join(a.refs, "%s_%s" % (platform, vid))
         dest = os.path.join(folder, "video.mp4")
+        here = os.path.abspath(".")
+        other = [] if os.path.isfile(dest) else [
+            p for p in glob.glob(os.path.join("..", "*", a.refs, "%s_%s" % (platform, vid), "video.mp4"))
+            if os.path.abspath(os.path.join(os.path.dirname(p), "..", "..")) != here]
         if os.path.isfile(dest):
             item["note"] = "already downloaded"
+        elif other:
+            os.makedirs(folder, exist_ok=True)
+            shutil.copy2(other[0], dest)
+            item["note"] = "copied from another topic: " + other[0].replace(os.sep, "/")
         else:
             if n:
                 time.sleep(3)  # a pause between requests: no need to look like a robot
@@ -763,6 +815,9 @@ def main():
     ap.add_argument("--free", action="store_true",
                     help="free mode: YouTube only (YOUTUBE_API_KEY or yt-dlp without key), ScrapeCreators credits "
                          "are not spent")
+    ap.add_argument("--cache-hours", type=float, default=72,
+                    help="reuse a cached ScrapeCreators answer this fresh (0 = no cache); default 72")
+    ap.add_argument("--refresh", action="store_true", help="ask ScrapeCreators again, overwrite the cached answer")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     def common(p):
@@ -822,8 +877,9 @@ def main():
     p.set_defaults(fn=download)
 
     a = ap.parse_args()
-    global FREE
+    global FREE, CACHE_HOURS, REFRESH
     FREE = a.free or os.environ.get("KP_FREE_SEARCH") == "1"
+    CACHE_HOURS, REFRESH = a.cache_hours, a.refresh
     load_env(a.env)
     if a.cmd in ("search-accounts", "search-videos", "similar", "account-videos"):
         need_platform(a)

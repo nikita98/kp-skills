@@ -33,6 +33,9 @@ import sys
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from guard import protect, require_unchanged  # noqa: E402  approved files are checked by the script itself
+
 W, H, FPS = 1080, 1920, 30
 PERSON_SHOTS = ("avatar", "overlay")
 
@@ -74,6 +77,8 @@ def next_take(d: Path) -> Path:
 
 def cmd_prepare(a) -> int:
     folder = a.folder
+    protect(folder, [folder / "audio" / "voice.wav", folder / "audio" / "words.json", folder / "audio" / "captions.json"],
+            "selfrec.py prepare")
     files = [Path(f) for f in a.files]
     for f in files:
         if not f.is_file():
@@ -129,6 +134,8 @@ def move_old_audio(folder: Path) -> Path:
 
 def cmd_voice(a) -> int:
     folder = a.folder
+    protect(folder, [folder / "audio" / "voice.wav", folder / "audio" / "words.json", folder / "audio" / "captions.json"],
+            "selfrec.py voice")
     files = [Path(f) for f in a.files]
     for f in files:
         if not f.is_file():
@@ -160,6 +167,7 @@ def cmd_voice(a) -> int:
 
 def cmd_segments(a) -> int:
     folder = a.folder
+    require_unchanged(folder, "отрезки записи")
     info_p = folder / "self" / "take.json"
     take = a.take or (json.loads(info_p.read_text(encoding="utf-8"))["take"] if info_p.is_file() else None)
     if not take or not (folder / take).is_file():

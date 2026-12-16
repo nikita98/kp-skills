@@ -39,6 +39,9 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from guard import protect, require_unchanged  # noqa: E402  approved files are checked by the script itself
+
 MARKUP = re.compile(r"\{([^{}|]+)\|([^{}]+)\}")
 SPEED_RANGE = (0.75, 1.25)  # create_speech `speed`
 EXPR_RANGE = (0.0, 1.0)  # create_speech `expressivenessBoost`
@@ -325,6 +328,7 @@ def cmd_text(a) -> None:
         return
     if not a.script:
         die("нужен --script (или --text / --block для пробы)")
+    require_unchanged(a.script, "текст для озвучки")
     sj = read_json(Path(a.script))
     hooks = sj.get("hooks") or []
     if hooks and not any(h.get("chosen") for h in hooks):
@@ -391,6 +395,7 @@ def keep_previous(out: Path) -> None:
 
 def cmd_voice(a) -> None:
     out = Path(a.out)
+    protect(out, [out / "voice.wav", out / "words.json", out / "captions.json"], "heygen.py voice")
     nxt = read_json(out / "tts_next.json")
     resp_path = Path(a.response)
     resp = unwrap(read_json(resp_path))
@@ -485,6 +490,7 @@ def seg_audio(seg_path: Path, s: dict) -> Path:
 
 def cmd_upload_list(a) -> None:
     seg_path = Path(a.segments)
+    require_unchanged(seg_path, "клипы аватара (кредиты HeyGen)")
     segs = read_json(seg_path)
     only = set(a.only.split(",")) if a.only else None
     todo = [s for s in segs if only is None or s["id"] in only]
