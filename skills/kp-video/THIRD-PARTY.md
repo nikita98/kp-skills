@@ -1,6 +1,6 @@
 # Third-party notices
 
-`scripts/mask.py` (matte refinement, face path smoothing) and the effects in `assets/remotion-template/src/effects/` (ideas and timing of `punch-in`, `text-behind`, `graph`, `orbit`) are adapted from **facecammaxxing**, https://github.com/aaksa/facecammaxxing:
+`scripts/mask.py` (matte refinement, face path smoothing) and `assets/remotion-template/src/effects/TextBehind.tsx` (idea and timing) are adapted from **facecammaxxing**, https://github.com/aaksa/facecammaxxing:
 
 > MIT License. Copyright (c) 2026 aaksa
 >
@@ -14,11 +14,6 @@
 
 MediaPipe models are downloaded on first use and are not part of this repository.
 
-## Фото в превью `assets/effects/orbit.mp4`, `picture.mp4`, `sticker.mp4`
-Найдены через Openverse и Wikimedia Commons, авторы и лицензии — на страницах:
-- Pork-cutlet.jpg: https://commons.wikimedia.org/wiki/File:Pork-cutlet.jpg
+## Фото в превью `assets/effects/picture.mp4`
+Найдено через Openverse и Wikimedia Commons, автор и лицензия — на странице:
 - Cutlet Pork Fillet with Franch Fries on Sizzling Plate.jpg: https://commons.wikimedia.org/wiki/File:Cutlet_Pork_Fillet_with_Franch_Fries_on_Sizzling_Plate.jpg
-- Rack of lamb cutlets dinner at Black Horse Inn, West Sussex, England.jpg: https://commons.wikimedia.org/wiki/File:Rack_of_lamb_cutlets_dinner_at_Black_Horse_Inn,_West_Sussex,_England.jpg
-- Allgäuer Schnitzel mit Kräuterrösti.jpg: https://commons.wikimedia.org/wiki/File:Allg%C3%A4uer_Schnitzel_mit_Kr%C3%A4uterr%C3%B6sti.jpg
-- Fish Cutlets.JPG: https://commons.wikimedia.org/wiki/File:Fish_Cutlets.JPG
-- Week #8 - Fish cutlets: https://www.flickr.com/photos/45516485@N00/4041256985

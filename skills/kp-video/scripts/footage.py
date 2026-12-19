@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Real material for the montage, found on the internet by the agent itself: photos of real branded things (a Coca-Cola
 can, a known product, a logo, a place) and fragments of popular videos (a famous ad, a viral video). Generic objects
-(a thermometer, a fir tree, an arrow) are drawn as motion design instead (references/storyboard.md).
+(a thermometer, a fir tree, an arrow) are drawn as motion design instead (references/stages/storyboard.md).
 Licenses are not checked: that is on the user (references/rules.md).
 
 Photos
@@ -17,8 +17,7 @@ Photos
 Video fragments
   python footage.py find-videos --query "coca cola hilltop 1971 commercial" [--site youtube|dailymotion] [--limit 10]
                                 [--folder <video folder>]
-      YouTube: YouTube Data API if YOUTUBE_API_KEY is set, otherwise yt-dlp search without any key. Dailymotion: public
-      API, no key - when YouTube asks to sign in. Sorted by views; with --folder written to assets/footage_videos.json.
+      YouTube: yt-dlp search, no key. Dailymotion: public API, no key - when YouTube asks to sign in. Sorted by views; with --folder written to assets/footage_videos.json.
   python footage.py fetch --folder <video folder> --url <video URL> [--from 13 --to 20]
       download the whole video once into assets/sources/ (kept, not copied to the render; up to 1080p) and make a
       contact sheet: 24 frames with the time of each cell, plus shot changes (cuts and dissolves). With --from/--to the
@@ -110,7 +109,7 @@ def load_assets(folder: Path) -> list[dict]:
     p = folder / "assets" / "assets.json"
     if not p.is_file():
         return []
-    d = json.loads(p.read_text(encoding="utf-8"))
+    d = json.loads(p.read_text(encoding="utf-8-sig"))
     if not isinstance(d, list):
         die(f"{p}: ожидается список")
     return d
@@ -328,38 +327,6 @@ def ytdlp_retry(args: list[str]) -> subprocess.CompletedProcess:
     return r
 
 
-def yt_api_key() -> str:
-    sys.path.insert(0, str(HERE))
-    try:
-        from shared import load_keys  # ~/.kp-video/keys.env
-        load_keys()
-    except Exception:
-        pass
-    return os.environ.get("YOUTUBE_API_KEY", "").strip()
-
-
-def search_api(q: str, limit: int, key: str) -> list[dict]:
-    base = "https://www.googleapis.com/youtube/v3"
-    hdr = {"x-goog-api-key": key, "User-Agent": UA}
-
-    def call(path: str, **params) -> dict:
-        req = urllib.request.Request(base + path + "?" + urllib.parse.urlencode(params), headers=hdr)
-        with urllib.request.urlopen(req, timeout=30) as r:
-            return json.loads(r.read().decode("utf-8"))
-    ids = [i["id"]["videoId"] for i in call("/search", part="snippet", type="video", q=q, order="viewCount",
-                                            maxResults=min(limit, 50)).get("items", []) if i.get("id", {}).get("videoId")]
-    if not ids:
-        return []
-    out = []
-    for v in call("/videos", part="snippet,statistics,contentDetails", id=",".join(ids)).get("items", []):
-        d = re.fullmatch(r"P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?", v["contentDetails"].get("duration", "") or "")
-        dur = sum(int(x or 0) * k for x, k in zip(d.groups(), (86400, 3600, 60, 1))) if d else None
-        out.append({"url": f"https://www.youtube.com/watch?v={v['id']}", "title": v["snippet"].get("title", ""),
-                    "channel": v["snippet"].get("channelTitle"), "date": v["snippet"].get("publishedAt", "")[:10],
-                    "views": int(v.get("statistics", {}).get("viewCount", 0) or 0), "duration_s": dur})
-    return out
-
-
 def search_ytdlp(q: str, limit: int) -> list[dict]:
     r = ytdlp([f"ytsearch{limit}:{q}", "--flat-playlist", "-J"], capture=True)
     if r.returncode != 0:
@@ -395,19 +362,11 @@ def cmd_find_videos(a) -> int:
         except (urllib.error.URLError, OSError, ValueError) as e:
             die(f"поиск Dailymotion не удался: {getattr(e, 'code', '') or getattr(e, 'reason', e)}")
         return show_videos(a, vids, "Dailymotion")
-    vids, how = [], ""
-    key = yt_api_key()
-    if key:
-        try:
-            vids, how = search_api(a.query, a.limit, key), "YouTube Data API"
-        except (urllib.error.URLError, OSError, ValueError, KeyError) as e:
-            print(f"  ! YouTube Data API: {getattr(e, 'code', '') or getattr(e, 'reason', e)} — ищу через yt-dlp")
-    if not how:
-        try:
-            vids, how = search_ytdlp(a.query, a.limit), "yt-dlp, без ключа"
-        except RuntimeError as e:
-            die(f"поиск YouTube не удался: {e}. Нет связи с YouTube — проверь интернет или VPN.")
-    return show_videos(a, vids, f"YouTube ({how})")
+    try:
+        vids = search_ytdlp(a.query, a.limit)
+    except RuntimeError as e:
+        die(f"поиск YouTube не удался: {e}. Нет связи с YouTube — проверь интернет или VPN.")
+    return show_videos(a, vids, "YouTube")
 
 
 def show_videos(a, vids: list[dict], how: str) -> int:
@@ -460,7 +419,7 @@ def source_for(folder: Path, url: str, allow_long: bool) -> tuple[Path, dict]:
     src_dir = folder / "assets" / "sources"
     src_dir.mkdir(parents=True, exist_ok=True)
     index = src_dir / "index.json"
-    idx = json.loads(index.read_text(encoding="utf-8")) if index.is_file() else {}
+    idx = json.loads(index.read_text(encoding="utf-8-sig")) if index.is_file() else {}
     if url in idx and (src_dir / idx[url]["file"]).is_file():
         return src_dir / idx[url]["file"], idx[url]
     base = ["--no-playlist"]
@@ -608,7 +567,7 @@ def main() -> int:
     p.add_argument("--folder", required=True, type=Path); p.add_argument("--url", required=True)
     p.add_argument("--name"); p.add_argument("--page", help="страница, где нашли картинку (пишется в source)")
     p.set_defaults(fn=cmd_image)
-    p = sub.add_parser("find-videos", help="поиск роликов: YouTube (API по ключу или yt-dlp без ключа) или Dailymotion")
+    p = sub.add_parser("find-videos", help="поиск роликов: YouTube (yt-dlp) или Dailymotion")
     p.add_argument("--query", required=True); p.add_argument("--limit", type=int, default=10)
     p.add_argument("--site", choices=["youtube", "dailymotion"], default="youtube",
                    help="dailymotion — если YouTube не даёт скачать")

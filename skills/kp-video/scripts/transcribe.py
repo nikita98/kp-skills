@@ -126,7 +126,7 @@ def cmd_voice(a, model) -> int:
     script = d / a.script if not Path(a.script).is_absolute() else Path(a.script)
     if not audio.is_file():
         die(f"нет {audio}")
-    pron = json.loads(Path(a.pron).read_text(encoding="utf-8")) if a.pron else {}
+    pron = json.loads(Path(a.pron).read_text(encoding="utf-8-sig")) if a.pron else {}
     display, tts, mp = heygen.build_texts(heygen.apply_pron(heygen.load_script_text(script), pron))
     out = audio.parent
     if (out / "words.json").exists() and not a.force:

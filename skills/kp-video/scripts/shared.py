@@ -2,18 +2,18 @@
 """Shared tools of kp-video: installed ONCE per computer, used by every project.
 
 Projects and videos stay in their own folders; heavy tools do not:
-  ~/.kp-video/venv/                 one Python environment: mediapipe (lip-sync, effect masks), faster-whisper (speech to text),
+  ~/.kp-video/venv/                 one Python environment: mediapipe (effect masks), faster-whisper (speech to text),
                                     yt-dlp (competitors' videos)
   ~/.kp-video/remotion/<hash>/      one Remotion install (node_modules ~300 MB + Chrome ~130 MB) per set of versions
                                     of assets/remotion-template/package.json; <project>/remotion/node_modules is a
                                     link to it (Windows: junction, no admin rights needed)
   ~/.cache/huggingface/             speech models of faster-whisper (the library's own cache, shared with other apps)
-  ~/.cache/kp-video/                face model of lipsync.py
-  ~/.kp-video/keys.env              API keys, one file for all projects (the user pastes keys there, keys.py --open; .env of a project overrides)
+  ~/.cache/kp-video/                models of mask.py
+  ~/.kp-video/keys.env              API keys, one file for all projects (the user pastes keys in the guide, guide.py; keys.py --open; .env of a project overrides)
 Another place for ~/.kp-video: environment variable KP_HOME.
 
   python shared.py status                                  what is installed where, sizes
-  python shared.py python --with lipsync whisper           create the environment if missing, add packages if missing
+  python shared.py python --with mask whisper              create the environment if missing, add packages if missing
   python shared.py remotion --prepare                      install Remotion once (installer, before the first project)
   python shared.py remotion <project>/remotion             link the project's node_modules to the shared install
   python shared.py yt-dlp <yt-dlp arguments>               run yt-dlp of the shared environment (installs it if missing)
@@ -35,7 +35,7 @@ from pathlib import Path
 SKILL = Path(__file__).resolve().parent.parent
 TEMPLATE = SKILL / "assets" / "remotion-template"
 GROUPS = {  # name -> (pip packages, modules that must import)
-    "lipsync": (["mediapipe", "numpy"], ["mediapipe", "numpy"]),
+    "mask": (["mediapipe", "numpy"], ["mediapipe", "numpy"]),
     "whisper": (["faster-whisper>=1.1"], ["faster_whisper"]),
     "ytdlp": (["yt-dlp[default,curl-cffi]"], ["yt_dlp"]),
 }
@@ -87,10 +87,20 @@ def read_keys(path: Path | None = None) -> dict[str, str]:
     return out
 
 
-def load_keys() -> None:
-    """Fill os.environ from the computer's keys file without overriding what is already set."""
-    for k, v in read_keys().items():
-        os.environ.setdefault(k, v)
+def key_files(project: Path | str | None = None, extra: Path | str | None = None) -> list[Path]:
+    """Where scripts look for keys, first wins: --env file, <project>/.env, .env of the current folder,
+    ~/.kp-video/keys.env (one file for all projects). The environment wins over all of them."""
+    files = [Path(extra)] if extra else []
+    if project:
+        files.append(Path(project) / ".env")
+    return files + [Path.cwd() / ".env", keys_file()]
+
+
+def load_keys(project: Path | str | None = None, extra: Path | str | None = None) -> None:
+    """Fill os.environ from the key files (key_files) without overriding what is already set."""
+    for f in key_files(project, extra):
+        for k, v in read_keys(f).items():
+            os.environ.setdefault(k, v)
 
 
 COURSE_KEY = "kpc_"  # key from the course's Telegram bot: ScrapeCreators through the course server
@@ -175,7 +185,7 @@ def cmd_python(a) -> int:
 
 # -------------------------------------------------------------------------------------------------------- remotion
 def deps_key() -> tuple[str, dict]:
-    pkg = json.loads((TEMPLATE / "package.json").read_text(encoding="utf-8"))
+    pkg = json.loads((TEMPLATE / "package.json").read_text(encoding="utf-8-sig"))
     deps = {"dependencies": pkg.get("dependencies", {}), "devDependencies": pkg.get("devDependencies", {})}
     key = hashlib.sha256(json.dumps(deps, sort_keys=True).encode()).hexdigest()[:12]
     return key, deps
@@ -268,7 +278,7 @@ def cmd_status(a) -> int:
         for g, (_p, mods) in GROUPS.items():
             print(f"    {g}: {'есть' if has_modules(py, mods) else 'нет'}")
     else:
-        print("  Python окружение: нет (python shared.py python --with lipsync whisper)")
+        print("  Python окружение: нет (python shared.py python --with mask whisper)")
     key, _ = deps_key()
     for d in sorted((home / "remotion").glob("*")) if (home / "remotion").is_dir() else []:
         mark = " ← версии текущего шаблона" if d.name == key else " (старые версии: удалить — с разрешения пользователя)"
@@ -279,7 +289,7 @@ def cmd_status(a) -> int:
     models = sorted(hf.glob("models--*whisper*")) if hf.is_dir() else []
     print(f"  Модели распознавания ({hf}): " + (", ".join(f"{m.name.split('--')[-1]} {mb(du(m))}" for m in models) or "нет"))
     face = Path(os.environ.get("KP_CACHE") or Path.home() / ".cache" / "kp-video") / "face_landmarker.task"
-    print(f"  Модель лица: {'есть' if face.is_file() else 'нет (скачается при первом lipsync.py)'}")
+    print(f"  Модель лица: {'есть' if face.is_file() else 'нет (скачается при первом mask.py)'}")
     return 0
 
 

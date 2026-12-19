@@ -2,22 +2,18 @@
 """API keys of kp-video: which are set, which a stage needs, are they working; the keys file in a text editor.
 Values are never printed.
 
-  python keys.py --project <dir>                     all keys: set / missing, what each is for
-  python keys.py --project <dir> --stage research [--free]   keys of one stage; exit code 2 if a required one is missing
-                                                            (--free: the user chose free search - no key is required)
+  python keys.py --project <dir>                     all keys: set / missing, what each is for; exit 2 if one is missing
+  python keys.py --project <dir> --stage research    keys of one stage; exit code 2 if a needed one is missing
   python keys.py --open [NAME ...]                   add empty NAME= lines (all keys if none given) with hints to
                                                      ~/.kp-video/keys.env and open it in Notepad / TextEdit / the
-                                                     default editor; the user pastes keys there and saves
+                                                     default editor (when the guide does not start)
   python keys.py --check                             check every saved key with a free request; exit 2 if one fails
-  python keys.py --save NAME < key.txt               fallback when the user sent a key in the chat: the value is
-                                                     read from stdin, never from the command line
+  python keys.py --save NAME < key.txt               when the user sent a key in the chat: the value is read from
+                                                     stdin, never from the command line
 
-Keys never go through the chat by default: the user pastes them into the file (references/rules.md, «Ключи»).
-HeyGen needs no key: voice and avatar go through the HeyGen connector (references/heygen.md).
-Stages: research (ScrapeCreators, YouTube Data API), stock (Pixabay, Pexels), publish (Buffer, SmmBox).
-Keys are looked up like the other scripts do: environment, then <project>/.env, .env in the current folder,
-.env in the repository root, then ~/.kp-video/keys.env - one file for all projects (--env <file> adds another
-file). Where to get each key: references/setup.md and the guide. Python 3.10+, stdlib only.
+All keys are needed: ScrapeCreators for research, one of Buffer or SmmBox for publishing. HeyGen needs no key:
+voice and avatar go through the HeyGen connector. Lookup order: shared.key_files (environment first).
+Python 3.10+, stdlib only.
 """
 from __future__ import annotations
 
@@ -32,53 +28,29 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from shared import keys_file, read_keys, scrapecreators_base  # noqa: E402
+from shared import key_files, keys_file, read_keys, scrapecreators_base  # noqa: E402
 
 UA = "kp-video-keys/1.0"
 
-# name, stages, required for the stage, what it gives, card in setup.md, offer it unasked (Pexels: no),
-# where to get it (comment line in keys.env)
+# name, stage, what it gives, card in setup.md, hint line in keys.env
 KEYS = [
-    ("SCRAPECREATORS_API_KEY", ["research"], True,
-     "поиск конкурентов и их роликов с просмотрами и датами", "ScrapeCreators", True,
+    ("SCRAPECREATORS_API_KEY", "research", "поиск конкурентов и их роликов с просмотрами и датами", "ScrapeCreators",
      "ScrapeCreators: поиск конкурентов в Instagram, TikTok, YouTube: https://app.scrapecreators.com"),
-    ("YOUTUBE_API_KEY", ["research"], False,
-     "бесплатный поиск по YouTube Shorts с точными просмотрами и датами (без ключа — тоже бесплатно, "
-     "но даты примерные; Instagram и TikTok — только платно)",
-     "YouTube Data API", True,
-     "YouTube Data API: бесплатный поиск по YouTube: https://console.cloud.google.com/apis/credentials"),
-    ("PIXABAY_API_KEY", ["stock"], False,
-     "стоковые видео и фото для перебивок", "Pixabay", False,
-     "Pixabay: бесплатный сток видео и фото: https://pixabay.com/api/docs/"),
-    ("PEXELS_API_KEY", ["stock"], False,
-     "второй сток видео и фото (выдача новых ключей приостановлена)", "Pexels", False,
-     "Pexels: второй сток (новые ключи не выдают): https://www.pexels.com/api/"),
-    # publishing (references/publish.md): one of the two services; which one — the number of accounts
-    ("BUFFER_API_KEY", ["publish"], False, "публикация в Reels, Shorts, TikTok бесплатно (до 3 каналов)",
-     "Публикация: Buffer", True,
+    # publishing: one of the two services, by the number of accounts (references/stages/publish.md)
+    ("BUFFER_API_KEY", "publish", "публикация в Reels, Shorts, TikTok бесплатно (до 3 каналов)", "Публикация: Buffer",
      "Buffer: публикация бесплатно, до 3 каналов: https://publish.buffer.com/settings/api"),
-    ("SMMBOX_API_KEY", ["publish"], False, "публикация во много аккаунтов (платно, от 1 700 ₽/мес)",
-     "Публикация: SmmBox", True,
+    ("SMMBOX_API_KEY", "publish", "публикация во много аккаунтов (платно)", "Публикация: SmmBox",
      "SmmBox: публикация во много аккаунтов, платно: https://smmbox.com/tools/api/"),
 ]
+ONE_OF = {"publish": ["BUFFER_API_KEY", "SMMBOX_API_KEY"]}  # a stage that needs any one of these keys
 NAMES = [k[0] for k in KEYS]
-STAGES = sorted({s for _, st, *_ in KEYS for s in st})
+STAGES = sorted({k[1] for k in KEYS})
 HEADER = ("# Ключи сервисов kp-video для всех проектов этого компьютера. Не отправляйте этот файл никому.\n"
           "# Вставьте ключ после знака = без пробелов и кавычек, сохраните файл (Ctrl+S) и напишите агенту «готово».\n"
-          "# Ненужные строки оставьте пустыми. Где взять ключ — гайд, вкладка «Подключения».")
+          "# Нужны все ключи; для публикации — Buffer или SmmBox. Где взять ключ — гайд, вкладка «Подключения» (агенту: «открой гайд kp-video»).")
 
 
 # ---------- where keys are ----------
-
-def env_files(project: Path | None, extra: str | None) -> list[Path]:
-    here = Path(__file__).resolve().parent
-    files = [Path(extra)] if extra else []
-    if project:
-        files.append(project / ".env")
-    files += [Path.cwd() / ".env", here.parents[2] / ".env"]
-    files.append(keys_file())  # one file for all projects on this computer
-    return files
-
 
 def read_env(files: list[Path]) -> dict[str, str]:
     """Names with a non-empty value -> file; the first file that sets a name wins, as in the other scripts."""
@@ -155,7 +127,7 @@ def add_empty(names: list[str]) -> list[str]:
     for name in names:
         if name in have:
             continue
-        hint = next(k[6] for k in KEYS if k[0] == name)
+        hint = next(k[4] for k in KEYS if k[0] == name)
         lines += ["", f"# {hint}", f"{name}="]
         added.append(name)
     if added or not p.is_file():
@@ -220,20 +192,6 @@ def check(name: str, value: str) -> tuple[bool, str]:
         code, d = get_json(base + "/v1/account/credit-balance", {"x-api-key": value})
         if code == 200 and isinstance(d, dict):
             return True, f"ключ работает; кредитов: {d.get('creditCount')}"
-    elif name == "PIXABAY_API_KEY":
-        code, d = get_json("https://pixabay.com/api/?" + urllib.parse.urlencode({"key": value, "q": "coffee", "per_page": 3}), {})
-        if code == 200 and isinstance(d, dict):
-            return True, "ключ работает"
-    elif name == "YOUTUBE_API_KEY":
-        code, d = get_json("https://www.googleapis.com/youtube/v3/videos?part=id&id=jNQXAC9IVRw", {"x-goog-api-key": value})
-        if code == 200 and isinstance(d, dict):
-            return True, "ключ работает"
-        if code == 403:
-            return False, "403: в ограничениях ключа выбран не YouTube Data API v3 или API не включён (setup.md, карточка YouTube)"
-    elif name == "PEXELS_API_KEY":
-        code, d = get_json("https://api.pexels.com/v1/search?query=coffee&per_page=1", {"Authorization": value})
-        if code == 200 and isinstance(d, dict):
-            return True, "ключ работает"
     elif name == "SMMBOX_API_KEY":
         code, d = get_json("https://smmbox.com/api/v1/groups", {"Authorization": f"Bearer {value}"})
         if code == 200 and isinstance(d, dict) and d.get("success"):
@@ -254,7 +212,7 @@ def check_all() -> int:
     """Check every key that is set. Exit 2 if a set key does not work (a missing one is not an error here)."""
     bad = 0
     print(f"Ключи ({keys_file()}):")
-    for name, _, _, what, *_ in KEYS:
+    for name, _, what, *_ in KEYS:
         v, where = current(name)
         if not v:
             print(f"   -  {name}: ключа нет ({what})")
@@ -277,7 +235,6 @@ def main() -> int:
     ap.add_argument("--stage", choices=STAGES, help="только ключи этого этапа")
     ap.add_argument("--env", help="ещё один файл .env")
     ap.add_argument("--json", action="store_true", help="вывод JSON")
-    ap.add_argument("--free", action="store_true", help="бесплатный поиск выбран: для research ключи не обязательны")
     ap.add_argument("--open", nargs="*", metavar="NAME", help="добавить пустые строки ключей и открыть файл в Блокноте")
     ap.add_argument("--no-editor", action="store_true", help="с --open: только подготовить файл, не открывать")
     ap.add_argument("--check", action="store_true", help="проверить сохранённые ключи бесплатными запросами")
@@ -297,7 +254,7 @@ def main() -> int:
         print(f"{a.save}: сохранено в {keys_file()}; {msg}")
         return 0 if ok else 2
     if a.open is not None:
-        names = a.open or [k[0] for k in KEYS if k[5]]
+        names = a.open or NAMES
         unknown = [n for n in names if n not in NAMES]
         if unknown:
             print(f"ОШИБКА: неизвестные ключи {', '.join(unknown)}; есть: {', '.join(NAMES)}", file=sys.stderr)
@@ -313,40 +270,36 @@ def main() -> int:
         return check_all()
 
     project = Path(a.project) if a.project else None
-    in_files = read_env(env_files(project, a.env))
+    in_files = read_env(key_files(project, a.env))
     rows = []
-    for name, stages, required, what, card, offer, _ in KEYS:
-        if a.stage and a.stage not in stages:
+    for name, stage, what, card, _ in KEYS:
+        if a.stage and a.stage != stage:
             continue
         where = "окружение" if os.environ.get(name, "").strip() else in_files.get(name)
-        rows.append({"key": name, "set": bool(where), "where": where, "stages": stages,
-                     "required": required, "offer": offer, "what": what, "setup_card": card})
-    missing_required = [r["key"] for r in rows if r["required"] and not r["set"]]
-    # Free search (YouTube only, competitors.py --free) needs no key at all: with YOUTUBE_API_KEY or through yt-dlp.
-    if a.free and "SCRAPECREATORS_API_KEY" in missing_required:
-        missing_required.remove("SCRAPECREATORS_API_KEY")
+        rows.append({"key": name, "set": bool(where), "where": where, "stage": stage, "what": what,
+                     "setup_card": card})
+    have = {r["key"] for r in rows if r["set"]}
+    missing_required = []
+    for r in rows:
+        group = ONE_OF.get(r["stage"])
+        if group:
+            if not have & set(group) and " или ".join(group) not in missing_required:
+                missing_required.append(" или ".join(group))
+        elif not r["set"]:
+            missing_required.append(r["key"])
     if a.json:
         print(json.dumps({"stage": a.stage, "keys": rows, "missing_required": missing_required},
                          ensure_ascii=False, indent=1))
     else:
         for r in rows:
-            mark = "есть" if r["set"] else "НЕТ "
-            need = "обязателен" if r["required"] else "по желанию"
-            print(f"{mark}  {r['key']:<24} {need:<11} {', '.join(r['stages']):<13} {r['what']}"
-                  + (f"  [{r['where']}]" if r["set"] else f"  → setup.md, «{r['setup_card']}»"
-                     + ("" if r["offer"] else "; только для площадок, куда публикует пользователь"
-                        if "publish" in r["stages"] else "; сам не предлагай")))
-        if not rows:
-            print("ключей для этого этапа нет")
-        if a.stage == "research":
-            print("Выбор пользователя: платный поиск (ScrapeCreators — Instagram, TikTok, YouTube, лучше) или "
-                  "бесплатный (только YouTube: competitors.py --free; ключ YOUTUBE_API_KEY по желанию — с ним точные "
-                  "даты) — research.md. Выбран бесплатный — проверяй с --free.")
+            print(f"{'есть' if r['set'] else 'НЕТ '}  {r['key']:<24} {r['stage']:<9} {r['what']}"
+                  + (f"  [{r['where']}]" if r["set"] else f"  → setup.md, «{r['setup_card']}»"))
+        if missing_required:
+            print("Не хватает: " + "; ".join(missing_required) + ". Подключить: python scripts/guide.py --open --key "
+                  "<ИМЯ> — гайд откроется на карточке сервиса, пользователь вставит ключ, гайд проверит и сохранит его. "
+                  "Гайд не запустился — python scripts/keys.py --open <ИМЯ> (Блокнот).")
         if a.stage == "publish":
-            print("Подключённые аккаунты — python scripts/publish.py status; порядок — publish.md.")
-        if rows and any((r["offer"] or a.stage == "publish") and not r["set"] for r in rows):
-            print("Подключить: python scripts/keys.py --open <ИМЯ> — файл ключей откроется в Блокноте, пользователь "
-                  "вставит ключ и сохранит; ключ действует во всех проектах этого компьютера")
+            print("Подключённые аккаунты — python scripts/publish.py status; порядок — references/stages/publish.md.")
     return 2 if missing_required else 0
 
 

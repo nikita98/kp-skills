@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Маска человека и координаты лица для эффектов раскадровки (поле "effects" сцены, references/effects.md).
+"""Маска человека и координаты лица для слов и картинок за ним (поле "effects" сцены, references/effects.md).
 
   python scripts/mask.py --folder <папка ролика> [--scene s02] [--force]
 
-Читает storyboard/storyboard.json и avatar/segments.json. Для каждой сцены с "effects" и человеком в кадре пишет:
+Читает storyboard/storyboard.json и avatar/segments.json. Для каждой сцены с "effects" пишет:
   mask/<id сцены>.json   лицо и верх головы по кадрам (доли кадра)
-  mask/<id сцены>.webm   человек без фона, VP9 с альфой — только для эффектов «за человеком» и непрозрачного клипа
+  mask/<id сцены>.webm   человек без фона, VP9 с альфой — только если сам клип непрозрачный
 Считаются только нужные сцены, неизменившиеся пропускаются. Запускать после selfrec.py segments (или клипов аватара),
-до `npm run sync`. Всё локально и бесплатно: MediaPipe из общего окружения (shared.py, группа lipsync).
+до `npm run sync`. Всё локально и бесплатно: MediaPipe из общего окружения (shared.py, группа mask).
 
 Коды выхода: 0 — готово, 1 — ошибка, 4 — есть сцены, где лицо почти не найдено.
 
@@ -29,11 +29,11 @@ FACE_URL = ("https://storage.googleapis.com/mediapipe-models/face_landmarker/fac
             "float16/latest/face_landmarker.task")
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from effects import FULL_LAYOUTS, check, library, load as load_board, project_of  # noqa: E402
+from effects import check, load as load_board  # noqa: E402
 
 if __name__ == "__main__":
     from shared import use_shared_python
-    use_shared_python(["mediapipe", "numpy", "cv2"], "lipsync")
+    use_shared_python(["mediapipe", "numpy", "cv2"], "mask")
 
 
 def die(msg: str, code: int = 1) -> None:
@@ -221,17 +221,13 @@ def head_top(m, face):
     return (float(rows[0]) / h,) if len(rows) else None
 
 
-def scene_job(folder: Path, scene: dict, seg: dict, fps: float, force: bool, behind_names: set) -> dict | None:
+def scene_job(folder: Path, scene: dict, seg: dict, fps: float, force: bool) -> dict:
     import cv2
     import numpy as np
     clip = folder / seg["clip"]
     if not clip.is_file():
         die(f"нет клипа {clip}")
     sid = scene["id"]
-    behind = any(e.get("name") in behind_names for e in scene["effects"])
-    if behind and scene.get("avatar_layout") not in FULL_LAYOUTS:
-        die(f"сцена {sid}: эффекты {', '.join(sorted(behind_names))} работают только с человеком во весь кадр "
-            f"(avatar_layout full или background), а стоит {scene['avatar_layout']}")
 
     def fr(sec):  # the same rounding as f() in the template (Math.round)
         return math.floor(sec * fps + 0.5)
@@ -240,13 +236,13 @@ def scene_job(folder: Path, scene: dict, seg: dict, fps: float, force: bool, beh
     if first < 0 or count < 1:
         die(f"сцена {sid} ({scene['start']}–{scene['end']} с) вне отрезка {seg['id']}: заново собери segments.json")
     info = probe(clip)
-    cutout = behind and not info["alpha"]
+    cutout = not info["alpha"]
     stamp = {"clip": seg["clip"], "clip_mtime": int(clip.stat().st_mtime), "first": first, "frames": count, "fps": fps,
              "cutout": f"mask/{sid}.webm" if cutout else None, "v": 2}
     out_json, out_webm = folder / "mask" / f"{sid}.json", folder / "mask" / f"{sid}.webm"
     if not force and out_json.is_file() and (not cutout or out_webm.is_file()):
         try:
-            old = json.loads(out_json.read_text(encoding="utf-8"))
+            old = json.loads(out_json.read_text(encoding="utf-8-sig"))
             if all(old.get(k) == v for k, v in stamp.items()):
                 print(f"{sid}: без изменений")
                 return old
@@ -267,19 +263,17 @@ def scene_job(folder: Path, scene: dict, seg: dict, fps: float, force: bool, beh
              "-r", str(fps), "-i", "-", "-c:v", "libvpx-vp9", "-pix_fmt", "yuva420p", "-auto-alt-ref", "0", "-b:v", "0",
              "-crf", "20", "-deadline", "good", "-cpu-used", "5", "-row-mt", "1", "-an", str(tmp)], stdin=subprocess.PIPE)
     faces, tops, last = [], [], None
-    for i, frame in enumerate(read_frames(clip, first, count, fps, size, info["alpha"])):
+    for frame in read_frames(clip, first, count, fps, size, info["alpha"]):
         rgb = frame[..., :3]
         face = face_of(cv2.resize(rgb, small, interpolation=cv2.INTER_AREA))
         faces.append(face)
         last = face or last
         if info["alpha"]:
             m = frame[..., 3].astype(np.float32) / 255
-        elif cutout:
+        else:
             m = matte(rgb, last)
             enc.stdin.write(np.dstack([rgb, (m * 255 + 0.5).astype(np.uint8)]).tobytes())
-        else:  # only the head top is needed: every third frame is enough, smooth() fills the rest
-            m = None if i % 3 else matte.raw(cv2.resize(rgb, small, interpolation=cv2.INTER_AREA))
-        tops.append(head_top(m, last) if last and m is not None else None)
+        tops.append(head_top(m, last) if last else None)
     if enc:
         enc.stdin.close()
         if enc.wait() != 0:
@@ -318,21 +312,16 @@ def main() -> int:
     if not scenes:
         print("Сцен с effects нет, маска не нужна.")
         return 0
-    lib = library(project_of(a.folder))
-    behind_names = {n for n, c in lib.items() if c.get("cutout")}  # need the person without background
-    errors = check(*load_board(a.folder), lib)[0]
+    errors = check(*load_board(a.folder))[0]
     if errors:
         die("раскадровка (scripts/effects.py):\n  " + "\n  ".join(errors))
     segs = {s["id"]: s for s in load("avatar/segments.json")} if (a.folder / "avatar/segments.json").is_file() else {}
     weak = []
     for s in scenes:
         seg = segs.get(s.get("avatar"))
-        if not seg or s.get("avatar_layout") == "hidden":
-            if s.get("shot") in ("avatar", "overlay") and s.get("avatar_layout") != "hidden" and any(e.get("name") in behind_names for e in s["effects"]):
-                die(f"сцена {s['id']}: эффекту за человеком нужен человек в кадре (avatar и segments.json)")
-            print(f"{s['id']}: человека нет, маска не нужна")
-            continue
-        if scene_job(a.folder, s, seg, float(sb.get("fps") or 30), a.force, behind_names)["face_found"] < 0.5:
+        if not seg:
+            die(f"сцена {s['id']}: эффекту нужен человек в кадре (avatar и segments.json)")
+        if scene_job(a.folder, s, seg, float(sb.get("fps") or 30), a.force)["face_found"] < 0.5:
             weak.append(s["id"])
     if weak:
         print(f"Лицо почти не найдено: {', '.join(weak)}. Посмотри кадры этих сцен, эффект может встать не туда.")

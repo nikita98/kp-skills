@@ -1,4 +1,4 @@
-// Safe zone guides for 1080x1920: left 70, right 180, top 250, bottom 670 px.
+// Safe zone guides for text, 1080x1920 (objects and photos may lie in the red): left 70, right 180, top 250, bottom 670 px.
 // Shown in Studio by default, hidden in renders unless --props=props/safezone.json.
 import React from 'react';
 import {AbsoluteFill} from 'remotion';
@@ -44,7 +44,7 @@ export const SafeZoneOverlay: React.FC = () => {
       />
       <div style={{position: 'absolute', left: SAFE.left + SAFE_BOX.width / 2, top: SAFE.top, width: 2, height: SAFE_BOX.height, background: LINE, opacity: 0.5}} />
       <div style={{position: 'absolute', top: SAFE.top + SAFE_BOX.height / 2, left: SAFE.left, height: 2, width: SAFE_BOX.width, background: LINE, opacity: 0.5}} />
-      <div style={{...label, left: SAFE.left + 8, top: SAFE.top + 8}}>safe 830×1000</div>
+      <div style={{...label, left: SAFE.left + 8, top: SAFE.top + 8}}>текст 830×1000</div>
       <div style={{...label, left: 8, top: SAFE.top - 44}}>top {SAFE.top}</div>
       <div style={{...label, left: 8, top: HEIGHT - SAFE.bottom + 8}}>bottom {SAFE.bottom}</div>
       <div style={{...label, right: 8, top: SAFE.top + 60}}>right {SAFE.right}</div>

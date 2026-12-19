@@ -48,7 +48,7 @@ export type Media = {
   volume_db?: number | null;
 };
 
-// Ready-made effect of a scene (src/effects, kp-video references/effects.md). Starts at a word or a second
+// A word or a picture behind the person (src/effects, kp-video references/effects.md). Starts at a word or a second
 // (default: scene start) and lasts until to_word / to (default: scene end). Other fields are its own parameters.
 export type Effect = {
   name: string;
@@ -80,11 +80,15 @@ export type Scene = {
   effects?: Effect[];
   layout?: string;
   assets?: string[];
-  motion?: string;
+  // for the editor, not rendered: what the scene means, what is in the frame, what happens on which word
+  idea?: string;
+  composition?: string;
+  beats?: {at_word?: number; at?: number; do: string}[];
   transition_in?: string;
   on_screen?: OnScreen[];
   sfx?: Sfx[];
   captions?: boolean;
+  captions_plate?: boolean;
   notes?: string;
 };
 
@@ -103,6 +107,7 @@ export type CoverSpec = {
   at?: number;
   image?: string;
   zoom?: number;
+  shade?: number;
 };
 
 export type Storyboard = {
@@ -121,7 +126,6 @@ export type Asset = {
   file: string;
   kind?: string;
   source?: string;
-  license?: string;
 };
 
 // ---------- brand.json ----------

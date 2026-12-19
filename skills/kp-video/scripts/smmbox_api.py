@@ -1,6 +1,6 @@
 """Клиент SmmBox API v1 (Python 3.10+, только stdlib).
 
-Спецификация: https://smmbox.com/api/spec/openapi.yaml (прочитана 11.12.2026). Ключ — SMMBOX_API_KEY, создаётся
+Спецификация: https://smmbox.com/api/spec/openapi.yaml. Ключ — SMMBOX_API_KEY, создаётся
 в разделе «Публикация через API» (https://smmbox.com/tools/api/), API — с тарифа «Эксперт». На живом аккаунте
 не проверено: публичный выход TikTok, опция reels для Instagram и YouTube, часовой пояс поля date.
 """

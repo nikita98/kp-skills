@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Re-renders one scene (or a time range) and splices it into an already rendered video.
-// Only frames between the nearest keyframes around the range are drawn again; the rest
+// Re-renders scenes (or a time range) and splices it into an already rendered video.
+// Only frames between the nearest keyframes around each scene are drawn again; the rest
 // of the picture and the sound are copied without re-encoding.
 //
 //   node scripts/patch.mjs <composition-id> <video.mp4> <output.mp4> --scene <id> [--scene <id2>,...]
@@ -9,11 +9,12 @@
 //
 // Times (--from/--to and scene start/end) are on the voice timeline, as in storyboard.json;
 // a brand intro, if enabled, is added automatically.
+// The pieces are drawn in the mode of the last full render (GPU or not, .render-modes.json); --gl=<mode> sets it by hand.
 // Use it when the timeline is unchanged: scene code, texts, positions, colors inside a range.
 // Changed scene times, words or kit -> full render. Changed sound -> remix.mjs afterwards.
 import fs from 'node:fs';
 import path from 'node:path';
-import {ROOT, countFrames, die, ffmpeg, ffprobe, parseArgs, remotion, tmpDirNear} from './util.mjs';
+import {ROOT, countFrames, die, ffmpeg, ffprobe, parseArgs, remotion, renderMode, tmpDirNear} from './util.mjs';
 
 const {opts, positional} = parseArgs(process.argv.slice(2), ['help']);
 const usage =
@@ -42,43 +43,54 @@ const brandFile = path.join(ROOT, 'public', '_brand', 'brand.json');
 const intro = fs.existsSync(brandFile) ? readJson(brandFile).kit?.intro ?? {} : {};
 const introFrames = intro.enabled ? Math.round((intro.duration ?? 1.0) * fps) : 0;
 
-let fromSec;
-let toSec;
+let spans; // [[from, to]] in seconds, one per scene
 if (opts.scene) {
   const ids = String(opts.scene).split(',').map((s) => s.trim());
   const scenes = ids.map((id) => storyboard.scenes.find((s) => s.id === id) ?? die(`scene "${id}" not in storyboard`));
-  fromSec = Math.min(...scenes.map((s) => s.start));
-  toSec = Math.max(...scenes.map((s) => s.end));
+  spans = scenes.map((s) => [s.start, s.end]);
 } else {
-  fromSec = parseFloat(opts.from);
-  toSec = parseFloat(opts.to);
+  spans = [[parseFloat(opts.from), parseFloat(opts.to)]];
 }
-if (!(toSec > fromSec)) die('empty range');
+if (!spans.every(([x, y]) => y > x)) die('empty range');
 
 const total = countFrames(video);
-const a = Math.max(0, introFrames + Math.round(fromSec * fps) - margin);
-const b = Math.min(total, introFrames + Math.round(toSec * fps) + margin); // exclusive
 
 // Keyframes of the base video, as frame numbers.
 const keys = ffprobe(['-select_streams', 'v:0', '-skip_frame', 'nokey', '-show_entries', 'frame=pts_time', '-of', 'csv=p=0', video])
   .split(/\r?\n/)
   .filter(Boolean)
   .map((t) => Math.round(parseFloat(t) * fps));
-const k1 = Math.max(...keys.filter((k) => k <= a));
-const k2 = keys.find((k) => k >= b) ?? total;
-console.log(`Range ${fromSec}-${toSec} s -> frames ${a}-${b - 1}; re-rendering frames ${k1}-${k2 - 1} (${k2 - k1} of ${total})`);
+const ranges = []; // [k1, k2) on keyframes; touching ranges are merged
+for (const [x, y] of spans.sort((p, q) => p[0] - q[0])) {
+  const a = Math.max(0, introFrames + Math.round(x * fps) - margin);
+  const b = Math.min(total, introFrames + Math.round(y * fps) + margin); // exclusive
+  const k1 = Math.max(...keys.filter((k) => k <= a));
+  const k2 = keys.find((k) => k >= b) ?? total;
+  const last = ranges[ranges.length - 1];
+  if (last && k1 <= last[1]) last[1] = Math.max(last[1], k2);
+  else ranges.push([k1, k2]);
+}
+const drawn = ranges.reduce((s, [x, y]) => s + y - x, 0);
+console.log(`Re-rendering frames ${ranges.map(([x, y]) => `${x}-${y - 1}`).join(', ')} (${drawn} of ${total})`);
 
 const t0 = Date.now();
 const tmp = tmpDirNear(output, 'patch');
 process.on('exit', () => fs.rmSync(tmp, {recursive: true, force: true}));
 
-// 1. New picture for [k1, k2).
-const mid = path.join(tmp, 'mid.mp4');
-remotion(['render', comp, mid, `--frames=${k1}-${k2 - 1}`, '--codec=h264', `--crf=${crf}`, '--muted', '--log=warn', ...(opts.concurrency ? [`--concurrency=${opts.concurrency}`] : [])]);
-if (countFrames(mid) !== k2 - k1) die(`rendered ${countFrames(mid)} frames, expected ${k2 - k1}`);
+// 1. New picture for every range, in the mode of the base render.
+const base = renderMode(entry.id.replace(/_/g, '-'));
+let gl = opts.gl ?? base;
+const mids = ranges.map(([k1, k2], i) => {
+  const mid = path.join(tmp, `mid${i}.mp4`);
+  const args = ['render', comp, mid, `--frames=${k1}-${k2 - 1}`, '--codec=h264', `--crf=${crf}`, '--muted', '--log=warn', ...(opts.concurrency ? [`--concurrency=${opts.concurrency}`] : []), ...(opts.gl ? [`--gl=${opts.gl}`] : [])];
+  gl = remotion(args, {gl});
+  if (countFrames(mid) !== k2 - k1) die(`rendered ${countFrames(mid)} frames, expected ${k2 - k1}`);
+  return mid;
+});
+if (!opts.gl && gl !== base) console.log('WARNING: the base was drawn on the GPU, the patch was not - look at the joins; visible - full render.');
 
 // 2. Cut the base picture at the keyframes (stream copy, exact because cuts are on keyframes).
-const cuts = [k1, k2].filter((k) => k > 0 && k < total);
+const cuts = ranges.flat().filter((k) => k > 0 && k < total);
 if (cuts.length) {
   ffmpeg([
     '-i', video, '-map', '0:v:0', '-c', 'copy',
@@ -86,12 +98,12 @@ if (cuts.length) {
     path.join(tmp, 'seg%02d.mp4'),
   ]);
 }
-// Segments: [0,k1) if k1 > 0, [k1,k2), [k2,end) if k2 < total; the last one is seg<cuts.length>.
+// seg<i> starts at bounds[i]; a piece that starts a range is replaced with its new picture.
 const seg = (i) => path.join(tmp, `seg${String(i).padStart(2, '0')}.mp4`);
-const parts = [];
-if (k1 > 0) parts.push(seg(0));
-parts.push(mid);
-if (k2 < total) parts.push(seg(cuts.length));
+const parts = [0, ...cuts].map((start, i) => {
+  const r = ranges.findIndex(([k1]) => k1 === start);
+  return r >= 0 ? mids[r] : seg(i);
+});
 
 // 3. Concatenate and put the original sound back.
 const list = path.join(tmp, 'list.txt');

@@ -1,13 +1,12 @@
 // text-behind: a giant word behind the person. The room goes dark, the head covers the lower middle of the word.
-import React from 'react';
 import {AbsoluteFill, Easing} from 'remotion';
 import {HEIGHT, SAFE, WIDTH} from '../lib/kit';
 import {capHeight, ease, num, str, width100} from './core';
-import type {EffectDef, FxCtx} from './core';
+import type {BehindEffect} from './core';
 
 const MAX_STRETCH = 1.75; // letters may get this much taller than the font draws them
 
-const Word: React.FC<{c: FxCtx}> = ({c}) => {
+export const TextBehind: BehindEffect = ({c}) => {
   const {fonts, c: color} = c.video;
   const text = str(c, 'text').trim().toUpperCase();
   const kicker = str(c, 'kicker').trim();
@@ -85,5 +84,3 @@ const Word: React.FC<{c: FxCtx}> = ({c}) => {
     </>
   );
 };
-
-export const TextBehind: EffectDef = {Behind: Word};

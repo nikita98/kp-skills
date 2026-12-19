@@ -1,6 +1,7 @@
 // Word-by-word captions from audio/captions.json (@remotion/captions),
 // the spoken word in the highlight color, inside the safe zone.
 // A storyboard scene with "captions": false hides them for its time range.
+// "captions_plate": true puts a plate under them: bright or busy pictures behind the text.
 // Avatar layout "bottom": captions sit on the seam between the graphics and the avatar
 // window (kit.captions.bottom_layout: seam | above | inside), not over the face.
 import React, {useMemo} from 'react';
@@ -8,7 +9,8 @@ import {AbsoluteFill, useCurrentFrame} from 'remotion';
 import {createTikTokStyleCaptions} from '@remotion/captions';
 import type {Caption} from '@remotion/captions';
 import {useVideo} from '../lib/context';
-import {SAFE, SAFE_BOX, HEIGHT} from '../lib/kit';
+import {SAFE, SAFE_BOX, HEIGHT, withAlpha} from '../lib/kit';
+import {endsSentence, glueNumbers, lineText} from '../lib/numbers';
 import {layoutBox} from './Avatar';
 
 let ctx2d: CanvasRenderingContext2D | null = null;
@@ -27,9 +29,9 @@ export const CaptionsLayer: React.FC = () => {
   const pages = useMemo(
     () =>
       createTikTokStyleCaptions({
-        // A new page after the end of a sentence.
-        captions: (data.captions as Caption[]).map((cap) =>
-          /[.!?…]["»”)]*$/.test(cap.text.trim()) ? {...cap, pageBreakAfter: true} : cap,
+        // A new page after the end of a sentence; never inside a number ("1 миллиард 400 миллионов").
+        captions: glueNumbers(data.captions as Caption[]).map((cap) =>
+          endsSentence(cap.text) ? {...cap, pageBreakAfter: true} : cap,
         ),
         combineTokensWithinMilliseconds: k.combine_ms ?? 800,
         breakOnSilenceAfterMilliseconds: 500,
@@ -69,11 +71,14 @@ export const CaptionsLayer: React.FC = () => {
   let size = Math.round(base * Math.max(0.6, Math.min(1, 22 / Math.max(chars, 1))));
   // A word is never broken: shrink until the longest word fits the safe width in the brand font
   // (wide fonts, own font files). Fonts are loaded before render, so measureText sees them.
-  const longest = page.text
-    .split(/\s+/)
+  // The words of a number joined by a non-breaking space count as one word.
+  const texts = lineText(page.tokens);
+  const longest = texts
+    .join('')
+    .split(/[ \n]+/)
     .reduce((a, b) => (b.length > a.length ? b : a), '');
   const w = measure(k.uppercase ? longest.toUpperCase() : longest, `${k.weight ?? 700} ${size}px ${fonts[k.font ?? 'display']}`);
-  const room = SAFE_BOX.width - 2 * (k.stroke_px ?? 10);
+  const room = SAFE_BOX.width - 2 * (k.stroke_px ?? 10) - (scene?.captions_plate ? 52 : 0);
   if (w > room) size = Math.floor((size * room) / w);
 
   return (
@@ -102,6 +107,9 @@ export const CaptionsLayer: React.FC = () => {
             whiteSpace: 'pre-wrap',
             overflowWrap: 'normal',
             maxWidth: SAFE_BOX.width,
+            ...(scene?.captions_plate
+              ? {background: withAlpha(c(k.stroke, 'bg'), 0.78), borderRadius: 20, padding: '6px 26px 12px', boxSizing: 'border-box'}
+              : {}),
           }}
         >
           {page.tokens.map((tok, i) => {
@@ -109,7 +117,7 @@ export const CaptionsLayer: React.FC = () => {
             const active = i === activeIndex;
             return (
               <span key={`${tok.fromMs}-${i}`} style={{color: active ? c(k.highlight, 'accent') : undefined}}>
-                {tok.text}
+                {texts[i]}
               </span>
             );
           })}

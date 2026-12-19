@@ -109,7 +109,6 @@
         <label>Ваши аккаунты (ссылки)<textarea id="aAccounts" placeholder="Чтобы не повторять темы и знать, куда публиковать"></textarea></label>
         <label>Авторы, у которых нравится монтаж и стиль (ссылки)<textarea id="aStyleAuthors" placeholder="Темы у них могут быть любые"></textarea></label>
         <label>Авторы, у которых нравятся сюжеты и подача (ссылки)<textarea id="aStoryAuthors" placeholder="С них начнётся поиск конкурентов"></textarea></label>
-        <label>Поиск конкурентов<select id="aSearch"><option value="">Решу потом</option><option value="платный">Платный: Instagram, TikTok, YouTube (ScrapeCreators, 1 кредит за запрос)</option><option value="бесплатный">Бесплатный: только YouTube Shorts</option></select></label>
       </div>
     </section>
     <section>
@@ -223,7 +222,7 @@ const TONES = [{id: "ты", name: "На «ты»"}, {id: "вы", name: "На «�
 
 let O = FALLBACK;
 const S = {
-  about: {expert: "", niche: "", product: "", audience: "", goal: "", platforms: [], accounts: "", style_authors: "", story_authors: "", search: ""},
+  about: {expert: "", niche: "", product: "", audience: "", goal: "", platforms: [], accounts: "", style_authors: "", story_authors: ""},
   palette: null, fonts: null, layout: "full", share: 30,
   captions: {enabled: true, size: 84, mode: "phrase", uppercase: true, highlight: true},
   tag: {enabled: false, name: "", role: ""}, transition: true, intro: false, outro: false, outroTitle: "",
@@ -493,7 +492,7 @@ function bind() {
   const chk = (id, get, set) => { $(id).checked = get(); $(id).onchange = e => { set(e.target.checked); update(); }; };
   const txt = (id, get, set) => { $(id).value = get(); $(id).oninput = e => { set(e.target.value); update(); }; };
   [["aExpert", "expert"], ["aNiche", "niche"], ["aProduct", "product"], ["aAudience", "audience"], ["aGoal", "goal"],
-   ["aAccounts", "accounts"], ["aStyleAuthors", "style_authors"], ["aStoryAuthors", "story_authors"], ["aSearch", "search"]]
+   ["aAccounts", "accounts"], ["aStyleAuthors", "style_authors"], ["aStoryAuthors", "story_authors"]]
     .forEach(([id, key]) => txt(id, () => S.about[key], v => S.about[key] = v));
   [["plReels", "Reels"], ["plShorts", "Shorts"], ["plTikTok", "TikTok"]].forEach(([id, name]) =>
     chk(id, () => S.about.platforms.includes(name), v => {

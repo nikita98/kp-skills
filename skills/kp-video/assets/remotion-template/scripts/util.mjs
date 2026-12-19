@@ -34,12 +34,50 @@ export const ffmpeg = (args) => run('ffmpeg', ['-hide_banner', '-nostats', ...ar
 /** Runs ffprobe, returns stdout. */
 export const ffprobe = (args) => run('ffprobe', ['-v', 'error', ...args]).stdout ?? '';
 
-/** Runs the project's Remotion CLI with live output. */
-export const remotion = (args) => {
+// Ctrl+C on Windows (STATUS_CONTROL_C_EXIT): the user stopped the render, do not start it again.
+const STOPPED = [130, 3221225786];
+
+const remotionStatus = (args) => {
   const cli = path.join(ROOT, 'node_modules', '@remotion', 'cli', 'remotion-cli.js');
-  if (!fs.existsSync(cli)) die('Remotion is not installed: run npm install');
-  run(process.execPath, [cli, ...args], {quiet: false, cwd: ROOT});
+  if (!fs.existsSync(cli)) die('Remotion is not installed: python <skill>/scripts/shared.py remotion <project>/remotion');
+  const r = spawnSync(process.execPath, [cli, ...args], {cwd: ROOT, windowsHide: true, stdio: 'inherit'});
+  if (r.error) die(`Remotion not started: ${r.error.message}`);
+  if (r.signal || STOPPED.includes(r.status)) die('render stopped');
+  return r.status;
 };
+
+/**
+ * Runs the project's Remotion CLI with live output, on the GPU (--gl=angle) unless gl is 'default'.
+ * Failed with angle (no GPU or driver, or the known angle memory leak on long renders,
+ * https://www.remotion.dev/docs/gl-options) - runs once more in Chrome's default mode.
+ * Returns the mode that worked: 'angle' | 'default', or the caller's own --gl.
+ */
+export const remotion = (args, {gl = 'angle'} = {}) => {
+  const own = args.findIndex((a) => a === '--gl' || a.startsWith('--gl='));
+  if (own >= 0) gl = args[own] === '--gl' ? args[own + 1] : args[own].slice(5);
+  else if (gl === 'angle') {
+    if (remotionStatus([...args, '--gl=angle']) === 0) return 'angle';
+    console.log('NOTE: the render with the GPU (--gl=angle) failed, trying once more without it.');
+    gl = 'default';
+  }
+  const status = remotionStatus(own >= 0 || gl === 'default' ? args : [...args, `--gl=${gl}`]);
+  if (status !== 0) die(`remotion ${args[0]} failed (exit ${status})`);
+  return gl;
+};
+
+// Mode of the last full render of every composition: patch.mjs draws its pieces in the same one, so no seam is visible.
+const MODES = path.join(ROOT, '.render-modes.json');
+const readModes = () => {
+  try {
+    return JSON.parse(fs.readFileSync(MODES, 'utf8'));
+  } catch {
+    return {};
+  }
+};
+/** No record - the video was rendered before 4.16, without the GPU. */
+export const renderMode = (comp) => readModes()[comp] ?? 'default';
+export const saveRenderMode = (comp, gl) =>
+  fs.writeFileSync(MODES, JSON.stringify({...readModes(), [comp]: gl}, null, 1) + '\n');
 
 /** Number of video frames (packets) in a file. */
 export const countFrames = (file) =>

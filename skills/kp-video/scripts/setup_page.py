@@ -13,7 +13,7 @@
 
 Styles: the built-in "Бордо" plus competitor styles of the topic from
 <project>/topics/<topic>/research/styles.json (or --styles), written by the agent from frames of
-competitors' videos (references/research.md; format: references/formats.md).
+competitors' videos (references/stages/research.md; format: references/formats.md).
 
 Reading the choice: in the agent's browser — text of #kp-settings (data-ready="1") or
 window.kpSettings after the user pressed "Готово"; in the user's own browser — the user copies it to chat.
@@ -32,22 +32,21 @@ PAGE = Path(__file__).resolve().parent.parent / "assets" / "setup-page" / "index
 
 PALETTES = [
     {"id": "wine", "name": "Бордо", "colors": {"bg": "#171315", "primary": "#450D20", "secondary": "#79253F", "light": "#F3E8DC", "accent": "#FF496C"}},
-    # Taken from competitors' editing (frames of TikTok videos, niche "AI for content", 03.12.2026):
+    # Taken from competitors' editing (frames of TikTok videos, niche "AI for content"):
     {"id": "dark-plates", "name": "Тёмные плашки (как @ai_avtomaton)", "source": "https://www.tiktok.com/@ai_avtomaton/video/7664377190338891028",
      "colors": {"bg": "#121218", "primary": "#22282F", "secondary": "#2C343C", "light": "#FCFCFC", "accent": "#C0FC74"}},
     {"id": "paper-marker", "name": "Бумага и маркер (как @alinaphotoai)", "source": "https://www.tiktok.com/@alinaphotoai/video/7486796722090331398",
      "colors": {"bg": "#E8E4DC", "primary": "#D6D1C7", "secondary": "#5A3214", "light": "#2E2820", "accent": "#3F9662"}},
-    # navy, light and graphite were removed on 03.12.2026 at the owner's request; more styles come
-    # from competitors of the topic (research/styles.json).
+    # More styles come from competitors of the topic (research/styles.json).
 ]
-# Cyrillic checked (references/montage.md, «Шрифты»).
+# Cyrillic checked (references/stages/style.md, «Шрифты»).
 FONT_PAIRS = [
     {"id": "oswald", "name": "Oswald + Caveat", "fonts": {"display": "Oswald", "hand": "Caveat", "body": "Montserrat", "mono": "JetBrains Mono"}},
     {"id": "montserrat", "name": "Montserrat + Caveat (как @ai_avtomaton, @egorkuzminxr)", "fonts": {"display": "Montserrat", "hand": "Caveat", "body": "Inter", "mono": "JetBrains Mono"}},
     {"id": "unbounded", "name": "Unbounded + Marck Script", "fonts": {"display": "Unbounded", "hand": "Marck Script", "body": "Manrope", "mono": "JetBrains Mono"}},
     {"id": "russo", "name": "Russo One + Bad Script", "fonts": {"display": "Russo One", "hand": "Bad Script", "body": "Golos Text", "mono": "IBM Plex Mono"}},
     {"id": "yanone", "name": "Yanone Kaffeesatz + Neucha", "fonts": {"display": "Yanone Kaffeesatz", "hand": "Neucha", "body": "Onest", "mono": "JetBrains Mono"}},
-    # from competitors' videos (TikTok, 04.12.2026): the font of TikTok's own text, a soft grotesque, a caption under the frame
+    # from competitors' videos (TikTok): the font of TikTok's own text, a soft grotesque, a caption under the frame
     {"id": "tiktok", "name": "TikTok Sans + Caveat (текст TikTok, как @neirostroy67)", "fonts": {"display": "TikTok Sans", "hand": "Caveat", "body": "TikTok Sans", "mono": "JetBrains Mono"}},
     {"id": "googlesans", "name": "Google Sans + Caveat (как @vels.nick)", "fonts": {"display": "Google Sans", "hand": "Caveat", "body": "Google Sans", "mono": "JetBrains Mono"}},
     {"id": "roboto", "name": "Roboto + Caveat (подпись под кадром, как @mr.denis.ignatov)", "fonts": {"display": "Roboto", "hand": "Caveat", "body": "Roboto", "mono": "Roboto Mono"}},
@@ -59,7 +58,7 @@ BRIEF_KEYS = {"tone": "Обращение", "cta": "CTA", "retention": "Прав
 # Written to topic.md when a topic is given; any other key already present in topic.md also goes there.
 TOPIC_KEYS = {"cta", "rhythm"}
 # Section "О проекте": start questions in one place (key -> label, file). Empty answers are not written.
-ABOUT_KEYS = {"expert": ("Эксперт", "brief"), "accounts": ("Аккаунты", "brief"), "search": ("Поиск", "brief"),
+ABOUT_KEYS = {"expert": ("Эксперт", "brief"), "accounts": ("Аккаунты", "brief"),
               "niche": ("Ниша", "topic"), "product": ("Продукт", "topic"), "audience": ("Аудитория", "topic"),
               "goal": ("Цель роликов", "topic"), "platforms": ("Площадки", "topic"),
               "style_authors": ("Авторы, стиль и монтаж", "topic"), "story_authors": ("Авторы, сюжеты", "topic")}
@@ -128,7 +127,7 @@ def current_from_project(project: Path, palettes: list, pairs: list, tdir: Path 
     for key, (label, _) in ABOUT_KEYS.items():
         v = brief_value(brief, label)
         if v:
-            cur["about"][key] = v.split()[0].lower() if key == "search" else v
+            cur["about"][key] = v
     if brand.get("palette"):
         cur["style"]["palette_id"] = next((p["id"] for p in palettes if p["colors"] == brand["palette"]), "brand")
     if brand.get("fonts"):

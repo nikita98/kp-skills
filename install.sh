@@ -4,7 +4,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/nikita98/kp-skills/main/install.sh | bash
 # Переменные (для проверки и форков): KP_SKILLS_REPO (owner/repo), KP_SKILLS_REF (ветка), KP_SKILLS_ZIP (URL или
 # путь к zip), KP_SKILLS (имена скиллов через пробел), KP_NO_PROGRAMS=1 — только скилл, без программ,
-# KP_HOME — другая папка вместо ~/.kp-video.
+# KP_HOME — другая папка вместо ~/.kp-video, KP_NO_GUIDE=1 — не открывать гайд в конце.
 # Весь код в main: если загрузка оборвётся, недокачанный скрипт ничего не выполнит.
 
 main() {
@@ -125,10 +125,10 @@ main() {
       python3 "$sh" python --with whisper || warn "распознавание речи не встало: агент поставит его при первой надобности."
       python3 "$sh" python --with ytdlp || warn "yt-dlp не встал: агент поставит его перед скачиванием роликов."
       if [ "$os" = "Darwin" ] && [ "$arch" != "arm64" ]; then
-        warn "на Mac с процессором Intel mediapipe не ставится: губы аватара скилл проверит по кадрам глазами."
+        warn "на Mac с процессором Intel mediapipe не ставится: слова и картинки за человеком будут недоступны."
       else
-        say "Ставлю mediapipe для проверки губ (несколько сотен МБ)…"
-        python3 "$sh" python --with lipsync || warn "mediapipe не встал: губы аватара скилл проверит по кадрам глазами."
+        say "Ставлю mediapipe для слов и картинок за человеком (несколько сотен МБ)…"
+        python3 "$sh" python --with mask || warn "mediapipe не встал: слова и картинки за человеком пока недоступны, агент поставит его при первой надобности."
       fi
     fi
     if node_ok; then
@@ -146,8 +146,26 @@ main() {
   if [ ${#found[@]} -gt 0 ]; then
     local IFS=','
     say "Агенты: $(printf '%s' "${found[*]}" | sed 's/,/, /g'). Скилл в ~/.agents/skills (Codex, OpenCode, Kimi Code, Gemini CLI, Cursor и др.)$( [ -d "$HOME/.claude/skills" ] && printf ' и ~/.claude/skills (Claude Code)')."
-    say "Откройте агента заново и напишите, например: «сделай рилс про …»."
-    say "Агент сам откроет гайд и поможет подключить сервисы. Гайд: https://claude.ai/artifact/UCdZb1jGJQ2xXNJzzA5GuF"
+    # 5. Гайд: дальше пользователь идёт по нему (guide.py — гайд с полями для ключей; без Python — файлом без полей)
+    local skill_dir="$HOME/.agents/skills/kp-video" guide_file="$kp/guide.html" url=""
+    if [ -f "$skill_dir/assets/guide/index.html" ]; then
+      mkdir -p "$kp" && cp "$skill_dir/assets/guide/index.html" "$guide_file"
+      if [ "${KP_NO_GUIDE:-}" != "1" ]; then
+        py_ok && url=$(python3 "$skill_dir/scripts/guide.py" --open --url 2>/dev/null) || url=""
+        if [ -z "$url" ]; then
+          if [ "$os" = "Darwin" ]; then open "$guide_file" 2>/dev/null || true
+          elif have xdg-open; then xdg-open "$guide_file" >/dev/null 2>&1 || true
+          fi
+        fi
+      fi
+      say ""
+      say "Дальше — гайд в браузере: в нём по шагам, что делать, начиная с открытия агента."
+      if [ -n "$url" ]; then
+        say "  Гайд уже открыт. Ссылка на него (Cmd + щелчок; работает, пока гайд открыт):"
+        say "  $url"
+      fi
+      say "  Закрыли гайд — напишите агенту: «открой гайд kp-video»."
+    fi
   else
     say "ИИ-агент не найден. Скилл положен в ~/.agents/skills — его увидит любой агент, который вы поставите:"
     say "  Claude Code — https://claude.com/product/claude-code (после установки запустите эту команду ещё раз)"

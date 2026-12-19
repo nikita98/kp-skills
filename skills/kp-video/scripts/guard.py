@@ -13,6 +13,7 @@
   python guard.py reset   <video_dir> --point C --note "переозвучка по просьбе"   point back to pending, its hashes dropped
                                                                                (only when the user asked to redo it)
 
+progress.py takes and checks the lock by itself (--token); take --steal, release and list are for other cases.
 The scripts that spend credits, overwrite approved files or render/publish call verify themselves
 (require_unchanged / protect below): a forgotten verify by the agent no longer lets a changed file through.
 
@@ -32,6 +33,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 LOCK = ".kp-lock.json"
+POINTS = ["A1", "A2", "B", "C", "D", "E", "F"]
 
 
 def now() -> str:
@@ -40,7 +42,7 @@ def now() -> str:
 
 def read_json(p: Path) -> dict | None:
     try:
-        return json.loads(p.read_text(encoding="utf-8"))
+        return json.loads(p.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         return None
 
@@ -151,10 +153,14 @@ def approve_files(d: Path, point: str, rels: list[str], what: str = "") -> dict:
         sys.exit(f"нет или не читается {pp}")
     files = {}
     for rel in rels:
-        p = d / rel
-        if not p.is_file():
-            sys.exit(f"нет файла {p}")
-        files[Path(rel).as_posix()] = sha256(p)
+        # a path from the video folder or, as agents often pass it, from the current folder
+        p = next((x.resolve() for x in (d / rel, Path(rel)) if x.is_file()), None)
+        if p is None:
+            sys.exit(f"нет файла {rel} (путь от папки ролика {d})")
+        if not p.is_relative_to(d.resolve()):
+            sys.exit(f"файл {p} не в папке ролика {d}. Копию не делай: для A1, A2 и D --file не нужен, "
+                     "только --what")
+        files[p.relative_to(d.resolve()).as_posix()] = sha256(p)
     cp = prog.setdefault("checkpoints", {}).setdefault(point, {})
     cp["status"] = "approved"
     cp["at"] = now()[:10]
@@ -295,12 +301,12 @@ def main() -> int:
     p.add_argument("--stale-hours", type=float, default=3)
     p = sub.add_parser("approve")
     p.add_argument("video")
-    p.add_argument("--point", required=True, choices=list("ABCDEF"))
+    p.add_argument("--point", required=True, choices=POINTS)
     p.add_argument("--file", action="extend", nargs="+", help="пути от папки ролика: --file a b c или --file a --file b")
-    p.add_argument("--what", help="что утверждено, коротко: «идея #8, brand.json v1»")
+    p.add_argument("--what", help="что утверждено, коротко: «идея #8»")
     p = sub.add_parser("reset")
     p.add_argument("video")
-    p.add_argument("--point", required=True, choices=list("ABCDEF"))
+    p.add_argument("--point", required=True, choices=POINTS)
     p.add_argument("--note", required=True, help="почему: что попросил пользователь")
     p = sub.add_parser("verify")
     p.add_argument("video")

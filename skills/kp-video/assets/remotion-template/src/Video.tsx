@@ -1,12 +1,12 @@
 // Main composition: one per video in videos.json.
 // Timeline: [intro] [voice.wav: scenes, avatar, captions, sfx] [outro]; music spans all.
-// Layers bottom to top: background, scenes (Back), avatar (with effects behind the person), scenes (Front), effects,
+// Layers bottom to top: background, scenes (Back), avatar (with effects behind the person), scenes (Front),
 // brand transitions, author tag, captions, intro/outro, safe zone guides.
 import React from 'react';
 import {AbsoluteFill, getRemotionEnvironment, Sequence, useVideoConfig} from 'remotion';
 import {VideoProvider, useVideo} from './lib/context';
 import {useBrandFonts} from './lib/fonts';
-import {EffectsFront, PersonWithEffects} from './layers/Effects';
+import {PersonWithEffects} from './layers/Effects';
 import {CaptionsLayer} from './layers/Captions';
 import {MusicTrack, SfxTracks, VoiceTrack} from './layers/Sound';
 import {SafeZoneOverlay} from './layers/SafeZone';
@@ -70,7 +70,6 @@ const Timeline: React.FC<{showSafeZone: boolean; audioOnly: boolean}> = ({showSa
             <ScenesLayer part="Back" />
             <PersonWithEffects />
             <ScenesLayer part="Front" />
-            <EffectsFront />
           </>
         )}
         <TransitionsLayer />

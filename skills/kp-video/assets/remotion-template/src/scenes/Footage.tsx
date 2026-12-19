@@ -67,8 +67,6 @@ export const Footage: React.FC<SceneProps> = ({scene}) => {
       ) : (
         <AbsoluteFill style={{transform: `scale(${scale})`}}>{layer('cover', {}, true)}</AbsoluteFill>
       )}
-      {/* an effect of the scene is drawn over the picture: darken it, or the card and the titles drown */}
-      {scene.effects?.length ? <AbsoluteFill style={{background: '#000', opacity: 0.5}} /> : null}
       <div
         style={{
           position: 'absolute',

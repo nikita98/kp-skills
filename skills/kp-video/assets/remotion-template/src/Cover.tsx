@@ -3,7 +3,8 @@
 //   text   - hook; *word* is drawn in the accent color; default: chosen hook = first words of the voice
 //   avatar - segment id for the face frame (default: first segment)
 //   at     - seconds from the segment start (default: middle of the segment)
-//   image  - picture in the video folder instead of the avatar frame, e.g. "assets/cover.jpg"
+//   image  - picture in the video folder instead of the avatar frame, e.g. "assets/cover.jpg" or an id of assets.json
+//   shade  - darkening of the top under the hook, 0..1 (default 1)
 //   zoom   - scale of the frame from its bottom edge (default 1.2): lifts the face into the
 //            safe zone (y 250..1250) under the hook
 // Instagram shows the cover in the profile grid cropped to 3:4 (1080x1440, centered) - text
@@ -13,6 +14,7 @@ import {AbsoluteFill, Img} from 'remotion';
 import {VideoProvider, useVideo} from './lib/context';
 import {useBrandFonts} from './lib/fonts';
 import {SAFE, SAFE_BOX, withAlpha} from './lib/kit';
+import {assetPath} from './lib/load';
 import {AvatarClip} from './layers/Avatar';
 import {SafeZoneOverlay} from './layers/SafeZone';
 import {useShowSafeZone} from './Video';
@@ -55,12 +57,13 @@ const CoverLayout: React.FC<{showSafeZone: boolean}> = ({showSafeZone}) => {
   const seg = data.segments.find((s) => s.id === spec.avatar) ?? data.segments[0];
   const text = spec.text ?? data.words.slice(0, 6).map((w) => w.text).join(' ');
   const at = spec.at ?? (seg ? seg.duration / 2 : 0);
+  const shade = Math.max(0, Math.min(1, spec.shade ?? 1));
   const zoom = Math.max(1, spec.zoom ?? 1.2);
   return (
     <AbsoluteFill style={{background: c('bg')}}>
       <AbsoluteFill style={{transform: `scale(${zoom})`, transformOrigin: '50% 100%'}}>
         {spec.image ? (
-          <Img src={file(spec.image)} style={{width: '100%', height: '100%', objectFit: 'cover'}} />
+          <Img src={file(assetPath(data, spec.image)!)} style={{width: '100%', height: '100%', objectFit: 'cover'}} />
         ) : seg ? (
           <AvatarClip segment={seg} layout="full" trimBefore={f(at)} />
         ) : null}
@@ -68,7 +71,7 @@ const CoverLayout: React.FC<{showSafeZone: boolean}> = ({showSafeZone}) => {
       {/* Darken the top for the hook */}
       <AbsoluteFill
         style={{
-          background: `linear-gradient(180deg, ${withAlpha(c('bg'), 0.93)} 0%, ${withAlpha(c('bg'), 0.6)} 38%, transparent 62%)`,
+          background: `linear-gradient(180deg, ${withAlpha(c('bg'), 0.93 * shade)} 0%, ${withAlpha(c('bg'), 0.6 * shade)} 38%, transparent 62%)`,
         }}
       />
       <div style={{position: 'absolute', left: SAFE.left, top: SAFE.top + 20, width: SAFE_BOX.width}}>

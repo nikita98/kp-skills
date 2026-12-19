@@ -1,28 +1,16 @@
 #!/usr/bin/env python3
 """Competitor research for short vertical video (Instagram Reels, TikTok, YouTube Shorts).
 
-Data sources:
-  * ScrapeCreators REST API (Instagram, TikTok, YouTube): header x-api-key,
-    1 credit per request. Key: SCRAPECREATORS_API_KEY.
-  * YouTube Data API v3 (optional, free quota): key YOUTUBE_API_KEY, sent in the
-    x-goog-api-key header. Used for YouTube when the key is present.
+Data: ScrapeCreators REST API (Instagram, TikTok, YouTube), header x-api-key, 1 credit per request.
+Key: SCRAPECREATORS_API_KEY (environment, --env file, .env of the current folder or ~/.kp-video/keys.env).
+A key from the course bot (kpc_...) goes through the course server (shared.py, KP_CREDITS_URL).
+Keys are never printed or written.
 
-Free mode (--free, before the subcommand): no ScrapeCreators credits are spent. Only YouTube Shorts: through the
-YouTube Data API if YOUTUBE_API_KEY is set (free daily quota; views, likes, dates), otherwise through yt-dlp without
-any key (views and duration; approximate dates in search, none for account videos; rounded views on channel pages). Instagram and TikTok are not searched. ScrapeCreators gives more:
-Instagram and TikTok with views and dates; the user chooses (references/research.md).
-Without --free, YouTube goes: YOUTUBE_API_KEY -> ScrapeCreators (1 credit) -> yt-dlp if neither key is set.
-
-Cache: ScrapeCreators answers are kept in ~/.kp-video/cache/scrapecreators/ for --cache-hours (default 72,
-0 = off): the same request again (another video of the topic, a re-run after an error) costs no credit.
---refresh (before the subcommand) asks again and overwrites the cached answer. The balance (credits) is never cached.
-download: a video already downloaded in another topic of the project (../<topic>/refs/) is copied, not fetched.
-
-Keys are read from the environment or from a .env file (--env, default: .env in the
-current directory or next to the repository root). Keys are never printed or written.
+Cache: answers are kept in ~/.kp-video/cache/scrapecreators/ for --cache-hours (default 72, 0 = off): the same
+request again costs no credit. --refresh (before the subcommand) asks again. The balance (credits) is never cached.
 
 Subcommands (all print JSON to stdout, or to --out):
-  credits                      remaining ScrapeCreators credits
+  credits                      remaining credits
   search-accounts              find accounts by keyword          (1 request per call)
   search-videos                find videos by keyword, with views (1 request per call)
   similar                      snowball: accounts close to the given ones, Instagram and TikTok (1 request per handle)
@@ -32,24 +20,18 @@ Subcommands (all print JSON to stdout, or to --out):
 
 Examples (Windows: python, macOS: python3):
   python competitors.py credits
-  python competitors.py --free search-videos --platform youtube --query "серьги ручной работы"
   python competitors.py search-accounts --platform tiktok --query "нейросети для контента"
   python competitors.py search-videos --platform instagram --query "нейросети рилс"
-  python competitors.py account-videos --platform instagram --handle oireels --handle some.other \\
-      --pages 1 --out accounts.json
+  python competitors.py account-videos --platform instagram --handle oireels --handle some.other --out accounts.json
   python competitors.py table --in accounts.json [--in accounts_tiktok.json] --only-outliers --out table.md
 
-Outlier = video with views >= median views of the account's fetched videos x --factor
-(default 2). One page is 10-30 videos depending on the platform, so the median is a
-rough estimate: do not treat it as the account's long-term baseline.
+Outlier = video with views >= median views of the account's fetched videos x --factor (default 2).
 
-Downloading the best videos, no sign-in anywhere. Run from the topic folder:
+Downloading, no sign-in anywhere. Run from the topic folder:
   python competitors.py download --url URL [--url URL ...]     -> refs/<platform>_<id>/video.mp4
 Instagram: the direct file link that comes with search-videos / account-videos (saved to video_links.json next to
---out). A link lives about a day: download right after the search, later every reel costs 1 credit.
-TikTok and YouTube: yt-dlp of the shared environment, free. Subtitles, frames, details: references/competitors.md.
-"IP address is blocked" (TikTok from RU) -> the user needs a VPN. Without access write "no access" in research.md,
-do not invent the content.
+--out); it lives about a day, later every reel costs 1 credit. TikTok and YouTube: yt-dlp of the shared environment,
+free. "IP address is blocked" (TikTok from RU) -> the user needs a VPN.
 """
 import argparse
 import subprocess
@@ -69,47 +51,22 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-YT_BASE = "https://www.googleapis.com/youtube/v3"
 UA = "kp-video-competitors/1.0"
 
 
 # ---------------------------------------------------------------- env / http
 
 def load_env(path):
-    """Fill os.environ from a .env file without overriding existing variables."""
-    candidates = [path] if path else [
-        os.path.join(os.getcwd(), ".env"),
-        os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", ".env"),
-    ]
-    for p in candidates:
-        if p and os.path.isfile(p):
-            with open(p, encoding="utf-8-sig") as f:
-                for line in f:
-                    line = line.strip()
-                    if not line or line.startswith("#") or "=" not in line:
-                        continue
-                    k, v = line.split("=", 1)
-                    k = k.strip()
-                    if k.startswith("export "):
-                        k = k[7:].strip()
-                    v = v.strip().strip('"').strip("'")
-                    if k and v and k not in os.environ:
-                        os.environ[k] = v
-            break
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    from shared import load_keys  # ~/.kp-video/keys.env: keys of all projects on this computer
-    load_keys()
+    from shared import load_keys
+    load_keys(extra=path)
 
 
 def need(name):
     v = os.environ.get(name)
     if not v:
-        sys.exit("Missing %s: set it in the environment or in .env (see references/competitors.md)." % name)
+        sys.exit("Missing %s: connect it in the guide (python guide.py --open --key %s)." % (name, name))
     return v
-
-
-class YtRefused(Exception):
-    """YouTube Data API refused mid-run (quota spent, key revoked): the command is re-run without the key."""
 
 
 def http_get(url, headers, timeout=90):
@@ -123,15 +80,12 @@ def http_get(url, headers, timeout=90):
             body = e.read().decode("utf-8", "replace")[:300]
         except Exception:
             pass
-        if url.startswith(YT_BASE) and e.code in (400, 403):
-            raise YtRefused("HTTP %s: %s" % (e.code, body[:200]))
         # the URL is never printed: it can carry request data, headers carry the keys
         sys.exit("HTTP %s from %s: %s" % (e.code, urllib.parse.urlparse(url).path, body))
     except urllib.error.URLError as e:
         sys.exit("Network error for %s: %s" % (urllib.parse.urlparse(url).path, e.reason))
 
 
-FREE = False  # --free: ScrapeCreators is never called
 CACHE_HOURS = 72.0  # --cache-hours
 REFRESH = False  # --refresh
 CACHE_HITS = 0
@@ -144,9 +98,6 @@ def cache_dir():
 
 def sc(path, **params):
     global CACHE_HITS
-    if FREE:
-        sys.exit("Free mode (--free): ScrapeCreators is not used. Free search covers YouTube only "
-                 "(with YOUTUBE_API_KEY or without a key); Instagram and TikTok need ScrapeCreators credits.")
     params = {k: v for k, v in params.items() if v not in (None, "")}
     from shared import scrapecreators_base  # a key from the course bot goes through the course server
     key = need("SCRAPECREATORS_API_KEY")
@@ -179,48 +130,6 @@ def sc(path, **params):
     return data
 
 
-def yt(path, **params):
-    params = {k: v for k, v in params.items() if v not in (None, "")}
-    url = YT_BASE + path + "?" + urllib.parse.urlencode(params)
-    return http_get(url, {"x-goog-api-key": need("YOUTUBE_API_KEY")})
-
-
-def have_yt_key():
-    return bool(os.environ.get("YOUTUBE_API_KEY"))
-
-
-def yt_keyless():
-    """YouTube through yt-dlp: free mode without a YouTube key, or no key at all."""
-    return not have_yt_key() and (FREE or not os.environ.get("SCRAPECREATORS_API_KEY"))
-
-
-def ytdlp_json(target, end):
-    """yt-dlp --flat-playlist -J through the shared environment (shared.py); no key, public pages only."""
-    here = os.path.dirname(os.path.abspath(__file__))
-    cmd = [sys.executable, os.path.join(here, "shared.py"), "yt-dlp", "--no-warnings", "--flat-playlist", "-J",
-           "--extractor-args", "youtubetab:approximate_date",  # "3 weeks ago" -> date, in search results
-           "--playlist-end", str(end), target]
-    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
-    if r.returncode != 0:
-        err = [x for x in (r.stderr or "").splitlines() if "ERROR" in x] or (r.stderr or "").splitlines()[-1:]
-        msg = err[-1] if err else "no answer"
-        if "does not have a shorts tab" in msg.lower() or "404" in msg:
-            return {"entries": []}
-        sys.exit("yt-dlp (YouTube without key) failed: %s. No connection to YouTube - check the internet or VPN; "
-                 "the error repeats on every query - update yt-dlp: python shared.py yt-dlp -U" % msg[:300])
-    try:
-        return json.loads(r.stdout or "{}")
-    except ValueError:
-        sys.exit("yt-dlp (YouTube without key) returned no JSON; update yt-dlp: python shared.py yt-dlp -U")
-
-
-def yt_url(entry):
-    u = entry.get("url") or ""
-    if not u.startswith("http"):
-        u = "https://www.youtube.com/watch?v=" + (entry.get("id") or u)
-    return u
-
-
 # ---------------------------------------------------------------- helpers
 
 def iso_from_unix(ts):
@@ -241,14 +150,6 @@ def clean_handle(h):
     if m:
         h = m.group(1)
     return h.lstrip("@")
-
-
-def parse_iso_duration(s):
-    m = re.fullmatch(r"PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?", s or "")
-    if not m:
-        return None
-    h, mi, se = (int(x or 0) for x in m.groups())
-    return h * 3600 + mi * 60 + se
 
 
 def emit(data, out):
@@ -294,56 +195,6 @@ def save_links(out):
           % (len(IG_LINKS), path), file=sys.stderr)
 
 
-def probe_yt_key():
-    """One cheap call (1 quota unit). On refusal (403 access denied, quota, bad key) the key is
-    dropped for this run and YouTube goes through ScrapeCreators."""
-    url = YT_BASE + "/videos?" + urllib.parse.urlencode({"part": "id", "id": "jNQXAC9IVRw"})
-    req = urllib.request.Request(url, headers={"x-goog-api-key": os.environ["YOUTUBE_API_KEY"],
-                                               "User-Agent": "kp-video-competitors"})
-    try:
-        with urllib.request.urlopen(req, timeout=30):
-            return True
-    except urllib.error.HTTPError as e:
-        reason = ""
-        try:
-            err = json.loads(e.read().decode("utf-8", "replace")).get("error", {})
-            reasons = [d.get("reason") for d in err.get("details", []) if d.get("reason")]
-            reasons += [d.get("reason") for d in err.get("errors", []) if d.get("reason")]
-            reason = "%s %s" % (",".join(r for r in reasons if r), err.get("message", ""))
-        except Exception:
-            pass
-        if FREE:
-            print("note: YouTube Data API refused the key (HTTP %s: %s); free search goes on without the key "
-                  "(yt-dlp). Check the key: references/setup.md, YouTube card." % (e.code, reason.strip()),
-                  file=sys.stderr)
-        else:
-                print("note: YouTube Data API refused the key (HTTP %s: %s); YouTube goes through ScrapeCreators "
-                  "(1 credit per request). Check the key: references/setup.md" % (e.code, reason.strip()),
-                  file=sys.stderr)
-    except urllib.error.URLError as e:
-        print("note: YouTube Data API unreachable (%s); YouTube goes %s" % (
-            e.reason, "without the key (yt-dlp)" if FREE else "through ScrapeCreators"), file=sys.stderr)
-    os.environ.pop("YOUTUBE_API_KEY", None)
-    return False
-
-
-def need_platform(a):
-    if FREE and a.platform != "youtube":
-        sys.exit("Free mode (--free): %s is searched only through ScrapeCreators (credits). Free: --platform youtube."
-                 % a.platform)
-    if a.platform != "youtube":
-        return
-    if have_yt_key():
-        probe_yt_key()
-    if yt_keyless():
-        print("note: YouTube without key (yt-dlp): views and duration; dates approximate in search (date_approx), "
-              "none for account videos; views on channel pages rounded (21K); no likes. With YOUTUBE_API_KEY (free) - "
-              "exact numbers and dates: python keys.py --open YOUTUBE_API_KEY, card YouTube Data API.", file=sys.stderr)
-    elif not have_yt_key():
-        print("note: YOUTUBE_API_KEY not set, YouTube goes through ScrapeCreators (1 credit per request)",
-              file=sys.stderr)
-
-
 # ---------------------------------------------------------------- search-accounts
 
 def search_accounts(a):
@@ -361,37 +212,13 @@ def search_accounts(a):
                         "followers": u.get("follower_count"),
                         "url": "https://www.tiktok.com/@%s" % u.get("unique_id")})
     elif a.platform == "youtube":
-        if yt_keyless():
-            d = ytdlp_json("https://www.youtube.com/results?" + urllib.parse.urlencode(
-                {"search_query": a.query, "sp": "EgIQAg=="}), a.limit)  # sp: channels only
-            for ch in d.get("entries") or []:
-                if not ch or not ch.get("channel_id"):
-                    continue
-                out.append({"platform": "youtube", "handle": (ch.get("uploader_id") or "").lstrip("@") or None,
-                            "name": ch.get("title") or ch.get("channel"), "channel_id": ch.get("channel_id"),
-                            "followers": ch.get("channel_follower_count"),
-                            "url": "https://www.youtube.com/channel/" + ch["channel_id"]})
-        elif have_yt_key():
-            s = yt("/search", part="snippet", type="channel", q=a.query, maxResults=min(a.limit, 50))
-            ids = [i["id"]["channelId"] for i in s.get("items", [])]
-            if ids:
-                c = yt("/channels", part="snippet,statistics", id=",".join(ids))
-                for i in c.get("items", []):
-                    sn = i.get("snippet", {})
-                    out.append({"platform": "youtube", "handle": urllib.parse.unquote(sn.get("customUrl") or "").lstrip("@") or None,
-                                "name": sn.get("title"),
-                                "channel_id": i["id"],
-                                "followers": int(i["statistics"]["subscriberCount"])
-                                if not i["statistics"].get("hiddenSubscriberCount") else None,
-                                "url": "https://www.youtube.com/channel/" + i["id"]})
-        else:
-            d = sc("/v1/youtube/search", query=a.query, type="channels")
-            for ch in d.get("channels", []):
-                # ScrapeCreators returns Cyrillic handles URL-encoded: give account-videos the plain one
-                h = urllib.parse.unquote(ch.get("handle") or "").lstrip("@") or None
-                out.append({"platform": "youtube", "handle": h, "name": ch.get("channelName"),
-                            "channel_id": ch.get("id"), "followers": ch.get("subscriberCountInt"),
-                            "url": "https://www.youtube.com/channel/%s" % ch.get("id")})
+        d = sc("/v1/youtube/search", query=a.query, type="channels")
+        for ch in d.get("channels", []):
+            # ScrapeCreators returns Cyrillic handles URL-encoded: give account-videos the plain one
+            h = urllib.parse.unquote(ch.get("handle") or "").lstrip("@") or None
+            out.append({"platform": "youtube", "handle": h, "name": ch.get("channelName"),
+                        "channel_id": ch.get("id"), "followers": ch.get("subscriberCountInt"),
+                        "url": "https://www.youtube.com/channel/%s" % ch.get("id")})
     emit({"query": a.query, "platform": a.platform, "accounts": out[: a.limit]}, a.out)
 
 
@@ -461,58 +288,15 @@ def search_videos(a):
                          "duration_s": (v.get("video") or {}).get("duration", 0) / 1000.0 or None,
                          "lang": v.get("desc_language"), "title": (v.get("desc") or "")[:200]})
     elif a.platform == "youtube":
-        if yt_keyless():
-            # YouTube ignores sort-by-views in search URLs (checked 06.12.2026): take a wider search, keep videos
-            # up to 180 s (Shorts) and sort here.
-            # the plain query finds the viral ones, "#shorts" adds more Shorts (06.12.2026: 4 vs 16 of 30); merged
-            n = min(max(a.limit * 2, 30), 100)
-            seen = set()
-            entries = []
-            for q in (a.query, a.query + " #shorts"):
-                entries += ytdlp_json("ytsearch%d:%s" % (n, q), n).get("entries") or []
-            for e in entries:
-                if not e or not e.get("id") or e["id"] in seen or (e.get("duration") or 0) > 180:
-                    continue
-                seen.add(e["id"])
-                vids.append({"platform": "youtube", "account": e.get("channel") or e.get("uploader"),
-                             "channel_id": e.get("channel_id"), "url": yt_url(e),
-                             "date": iso_from_unix(e.get("timestamp")), "date_approx": bool(e.get("timestamp")),
-                             "views": e.get("view_count"), "likes": None, "duration_s": e.get("duration"),
-                             "title": (e.get("title") or "")[:200]})
-            if a.sort_yt == "viewCount":
-                vids.sort(key=lambda v: v["views"] or 0, reverse=True)
-        elif have_yt_key():
-            s = yt("/search", part="snippet", type="video", videoDuration="short", q=a.query,
-                   order=a.sort_yt, maxResults=min(a.limit, 50))
-            ids = [i["id"]["videoId"] for i in s.get("items", [])]
-            vids = yt_videos_by_ids(ids)
-        else:
-            # sortBy=popular together with type=shorts returns nothing (checked 01.12.2026):
-            # take relevance and sort by views here.
-            d = sc("/v1/youtube/search", query=a.query, type="shorts")
-            for s_ in d.get("shorts", []):
-                vids.append({"platform": "youtube", "account": None, "url": s_.get("url"), "date": None,
-                             "views": s_.get("viewCountInt"), "title": (s_.get("title") or "")[:200]})
-            if a.sort_yt == "viewCount":
-                vids.sort(key=lambda v: v["views"] or 0, reverse=True)
+        # sortBy=popular together with type=shorts returns nothing:
+        # take relevance and sort by views here.
+        d = sc("/v1/youtube/search", query=a.query, type="shorts")
+        for s_ in d.get("shorts", []):
+            vids.append({"platform": "youtube", "account": None, "url": s_.get("url"), "date": None,
+                         "views": s_.get("viewCountInt"), "title": (s_.get("title") or "")[:200]})
+        if a.sort_yt == "viewCount":
+            vids.sort(key=lambda v: v["views"] or 0, reverse=True)
     emit({"query": a.query, "platform": a.platform, "videos": vids[: a.limit]}, a.out)
-
-
-def yt_videos_by_ids(ids):
-    out = []
-    for i in range(0, len(ids), 50):
-        d = yt("/videos", part="snippet,statistics,contentDetails", id=",".join(ids[i:i + 50]))
-        for v in d.get("items", []):
-            sn, stt = v.get("snippet", {}), v.get("statistics", {})
-            out.append({"platform": "youtube", "account": sn.get("channelTitle"),
-                        "channel_id": sn.get("channelId"),
-                        "url": "https://www.youtube.com/shorts/" + v["id"],
-                        "date": iso_date(sn.get("publishedAt")),
-                        "views": int(stt["viewCount"]) if "viewCount" in stt else None,
-                        "likes": int(stt["likeCount"]) if "likeCount" in stt else None,
-                        "duration_s": parse_iso_duration(v.get("contentDetails", {}).get("duration")),
-                        "title": (sn.get("title") or "")[:200]})
-    return out
 
 
 # ---------------------------------------------------------------- account-videos
@@ -548,49 +332,18 @@ def fetch_account(platform, handle, pages):
             if not cursor or not d.get("has_more", True):
                 break
     elif platform == "youtube":
-        if yt_keyless():
-            base = "https://www.youtube.com/" + ("channel/" + handle if handle.startswith("UC") else "@" + handle.lstrip("@"))
-            d = ytdlp_json(base + "/shorts", 30 * pages)  # newest first
-            for e in d.get("entries") or []:
-                if e:
-                    vids.append({"url": yt_url(e), "date": None, "views": e.get("view_count"), "likes": None,
-                                 "title": (e.get("title") or "")[:200]})
-        elif have_yt_key():
-            vids = yt_account(handle, pages)
-        else:
-            token = None
-            for _ in range(pages):
-                key = "channelId" if handle.startswith("UC") else "handle"
-                d = sc("/v1/youtube/channel/shorts", **{key: handle, "continuationToken": token})
-                for s_ in d.get("shorts", []):
-                    vids.append({"url": s_.get("url"), "date": iso_date(s_.get("publishDate")),
-                                 "views": s_.get("viewCountInt"), "likes": s_.get("likeCountInt"),
-                                 "title": (s_.get("title") or "")[:200]})
-                token = d.get("continuationToken")
-                if not token:
-                    break
+        token = None
+        for _ in range(pages):
+            key = "channelId" if handle.startswith("UC") else "handle"
+            d = sc("/v1/youtube/channel/shorts", **{key: handle, "continuationToken": token})
+            for s_ in d.get("shorts", []):
+                vids.append({"url": s_.get("url"), "date": iso_date(s_.get("publishDate")),
+                             "views": s_.get("viewCountInt"), "likes": s_.get("likeCountInt"),
+                             "title": (s_.get("title") or "")[:200]})
+            token = d.get("continuationToken")
+            if not token:
+                break
     return vids
-
-
-def yt_account(handle, pages):
-    """Uploads playlist of a channel -> videos.list; keeps videos of up to 180 s (Shorts)."""
-    if handle.startswith("UC"):
-        c = yt("/channels", part="contentDetails", id=handle)
-    else:
-        c = yt("/channels", part="contentDetails", forHandle="@" + handle.lstrip("@"))
-    items = c.get("items") or []
-    if not items:
-        return []
-    uploads = items[0]["contentDetails"]["relatedPlaylists"]["uploads"]
-    ids, token = [], None
-    for _ in range(pages):
-        p = yt("/playlistItems", part="contentDetails", playlistId=uploads, maxResults=50, pageToken=token)
-        ids += [i["contentDetails"]["videoId"] for i in p.get("items", [])]
-        token = p.get("nextPageToken")
-        if not token:
-            break
-    vids = [v for v in yt_videos_by_ids(ids) if v["duration_s"] is not None and v["duration_s"] <= 180]
-    return [{k: v[k] for k in ("url", "date", "views", "likes", "title")} for v in vids]
 
 
 def analyse(vids, factor):
@@ -657,7 +410,7 @@ def download_instagram(url, vid, dest, links):
     """(error or None, credits spent)"""
     if link_alive(links.get(vid)) and save_file(links[vid], dest) is None:
         return None, 0
-    if FREE or not os.environ.get("SCRAPECREATORS_API_KEY"):
+    if not os.environ.get("SCRAPECREATORS_API_KEY"):
         return "no live direct link, a new one needs SCRAPECREATORS_API_KEY (1 credit)", 0
     try:
         d = sc("/v1/instagram/post", url="https://www.instagram.com/reel/%s/" % vid)
@@ -787,7 +540,7 @@ def table(a):
             ratio = "x%.1f" % v["ratio"] if v.get("ratio") else "нет данных"
             rows.append("| %s (%s) | %s | %s | %s | %s | %s |" % (
                 acc["handle"], acc["platform"], v.get("url") or "",
-                ("≈" if v.get("date_approx") else "") + (v.get("date") or "нет данных"),
+                v.get("date") or "нет данных",
                 fmt(v.get("views")), fmt(acc.get("median_views")), ratio))
     text = "\n".join(rows) + "\n"
     if a.out:
@@ -809,12 +562,8 @@ def credits(a):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0],
-                                 epilog="Details and examples: see the module docstring (head of this file) "
-                                        "and references/competitors.md.")
-    ap.add_argument("--env", help="path to .env with SCRAPECREATORS_API_KEY / YOUTUBE_API_KEY")
-    ap.add_argument("--free", action="store_true",
-                    help="free mode: YouTube only (YOUTUBE_API_KEY or yt-dlp without key), ScrapeCreators credits "
-                         "are not spent")
+                                 epilog="Details and examples: the module docstring (head of this file).")
+    ap.add_argument("--env", help="path to a .env file with SCRAPECREATORS_API_KEY")
     ap.add_argument("--cache-hours", type=float, default=72,
                     help="reuse a cached ScrapeCreators answer this fresh (0 = no cache); default 72")
     ap.add_argument("--refresh", action="store_true", help="ask ScrapeCreators again, overwrite the cached answer")
@@ -877,20 +626,10 @@ def main():
     p.set_defaults(fn=download)
 
     a = ap.parse_args()
-    global FREE, CACHE_HOURS, REFRESH
-    FREE = a.free or os.environ.get("KP_FREE_SEARCH") == "1"
+    global CACHE_HOURS, REFRESH
     CACHE_HOURS, REFRESH = a.cache_hours, a.refresh
     load_env(a.env)
-    if a.cmd in ("search-accounts", "search-videos", "similar", "account-videos"):
-        need_platform(a)
-    try:
-        a.fn(a)
-    except YtRefused as e:
-        os.environ.pop("YOUTUBE_API_KEY", None)
-        print("note: YouTube Data API refused during the run (%s); repeating %s" % (
-            e, "without the key (yt-dlp)" if yt_keyless() else "through ScrapeCreators (1 credit per request)"),
-            file=sys.stderr)
-        a.fn(a)
+    a.fn(a)
     save_links(getattr(a, "out", None) if a.cmd in ("search-videos", "account-videos") else None)
 
 

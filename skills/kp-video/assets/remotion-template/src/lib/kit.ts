@@ -2,6 +2,9 @@
 // a registry entry in videos.json ("kit") overrides brand.json per video.
 import type {Brand, Kit} from '../types';
 
+// Two areas. Text, numbers, captions, a logo to read - inside SAFE_BOX: the apps cover the rest with their interface.
+// Objects, photos, shapes, large charts, the person's body - FRAME_BOX, the whole frame, and may run past its edges:
+// graphics squeezed into SAFE_BOX leave the lower third of the frame empty.
 export const SAFE = {left: 70, right: 180, top: 250, bottom: 670} as const;
 export const WIDTH = 1080;
 export const HEIGHT = 1920;
@@ -11,6 +14,7 @@ export const SAFE_BOX = {
   width: WIDTH - SAFE.left - SAFE.right, // 830
   height: HEIGHT - SAFE.top - SAFE.bottom, // 1000
 };
+export const FRAME_BOX = {left: 0, top: 0, width: WIDTH, height: HEIGHT};
 
 export const KIT_DEFAULTS: Required<Kit> = {
   captions: {

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Own recording of the expert instead of the HeyGen avatar and voice (references/mode-self.md).
+"""Own recording of the expert instead of the HeyGen avatar and voice (references/modes/self.md).
 
 The user films himself (vertical, speaking to the camera). The take is the voice and the person on screen:
 no TTS, no avatar, no HeyGen credits.
@@ -169,12 +169,12 @@ def cmd_segments(a) -> int:
     folder = a.folder
     require_unchanged(folder, "отрезки записи")
     info_p = folder / "self" / "take.json"
-    take = a.take or (json.loads(info_p.read_text(encoding="utf-8"))["take"] if info_p.is_file() else None)
+    take = a.take or (json.loads(info_p.read_text(encoding="utf-8-sig"))["take"] if info_p.is_file() else None)
     if not take or not (folder / take).is_file():
         die("нет записи: сначала selfrec.py prepare (или --take self/take_vN.mp4)")
     sb_p = folder / "storyboard" / "storyboard.json"
     try:
-        sb = json.loads(sb_p.read_text(encoding="utf-8"))
+        sb = json.loads(sb_p.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError) as e:
         die(f"не прочитать {sb_p}: {e}")
     take_dur = duration(folder / take)
@@ -199,7 +199,7 @@ def cmd_segments(a) -> int:
     out = folder / "avatar" / "segments.json"
     out.parent.mkdir(exist_ok=True)
     if out.exists():
-        old = json.loads(out.read_text(encoding="utf-8"))
+        old = json.loads(out.read_text(encoding="utf-8-sig"))
         if any(x.get("service") != "self" for x in old):
             die(f"{out} — отрезки HeyGen; своя запись и аватар HeyGen в одном ролике не смешиваются")
     out.write_text(json.dumps(segs, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")

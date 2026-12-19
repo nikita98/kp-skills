@@ -180,8 +180,12 @@ def render(src: Path, dst: Path, keep: list[tuple[float, float]], video: bool) -
             "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"] if video else ["-map", "[a]"]
     if not video and dst.suffix.lower() in (".m4a", ".mp4", ".aac"):
         maps += ["-c:a", "aac", "-b:a", "192k"]
-    r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(src),
-                        "-filter_complex_script", script, *maps, str(dst)], capture_output=True, text=True)
+    # ffmpeg 7+ reads a filter graph from file via "-/filter_complex"; 8+ dropped "-filter_complex_script".
+    for opt in ("-/filter_complex", "-filter_complex_script"):
+        r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(src),
+                            opt, script, *maps, str(dst)], capture_output=True, text=True)
+        if r.returncode == 0 or "Option not found" not in r.stderr and "Unrecognized option" not in r.stderr:
+            break
     Path(script).unlink(missing_ok=True)
     if r.returncode != 0:
         die(f"ffmpeg не собрал файл: {r.stderr[-400:]}")

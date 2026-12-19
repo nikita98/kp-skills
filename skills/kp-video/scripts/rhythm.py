@@ -24,7 +24,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-DEFAULT_THRESHOLD = 0.2   # tuned on the synthetic test, see references/qa.md
+DEFAULT_THRESHOLD = 0.2   # lower - more cuts, higher - fewer (references/tasks/ref-video.md)
 DEFAULT_MIN_GAP = 0.2     # cuts closer than this (s) are merged: flash frames, double detections
 SR = 16000                # analysis sample rate for the sound level
 WIN = 0.05                # level window, s

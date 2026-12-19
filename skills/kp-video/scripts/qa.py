@@ -18,9 +18,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-# Conservative safe zone shared by Reels, Shorts and TikTok on 1080x1920 (see references/montage.md).
+# Safe zone for text, shared by Reels, Shorts and TikTok on 1080x1920 (references/frame.md). Pictures fill the frame.
 SAFE = {"left": 70, "right": 180, "top": 250, "bottom": 670}
 TARGET_I, TARGET_TP = -14.0, -1.0
+EMPTY_DETAIL, EMPTY_S = 0.05, 3.0  # less than 5% of the bottom has any detail, for 3 s and longer
 
 
 def tool(name: str) -> str:
@@ -57,6 +58,31 @@ def detect(path: Path, flt: str, key: str) -> list[tuple[float, float]]:
     st = [float(x) for x in re.findall(r"silence_start: ([\d.]+)", r.stderr)]
     en = [float(x) for x in re.findall(r"silence_end: ([\d.]+)", r.stderr)]
     return list(zip(st, en))
+
+
+def empty_bottom(path: Path) -> list[tuple[float, float]]:
+    """Intervals where the bottom of the frame (under the text zone) is only a plain or gradient background: the
+    share of cells that differ from a neighbour. A person, an object or a photo gives 30-80%, a gradient 0-4%."""
+    w, h, fps = 54, 34, 2
+    bottom = SAFE["bottom"]
+    r = subprocess.run([tool("ffmpeg"), "-v", "error", "-i", str(path), "-an", "-vf",
+                        f"fps={fps},crop=iw:ih*{bottom}/1920:0:ih*{1920 - bottom}/1920,scale={w}:{h}:flags=area,format=gray",
+                        "-f", "rawvideo", "-"], capture_output=True).stdout
+    out, start, n = [], None, len(r) // (w * h)
+    for k in range(n + 1):
+        empty = False
+        if k < n:
+            f = r[k * w * h:(k + 1) * w * h]
+            detail = sum(1 for y in range(h - 1) for x in range(w - 1)
+                         if abs(f[y * w + x] - f[y * w + x + 1]) > 6 or abs(f[y * w + x] - f[(y + 1) * w + x]) > 6)
+            empty = detail < EMPTY_DETAIL * (w - 1) * (h - 1)
+        if empty and start is None:
+            start = k / fps
+        elif not empty and start is not None:
+            if k / fps - start >= EMPTY_S:
+                out.append((start, k / fps))
+            start = None
+    return out
 
 
 def font_file() -> str | None:
@@ -136,9 +162,13 @@ def main() -> None:
     blk = detect(a.video, "blackdetect=d=0.3:pix_th=0.05", "black")
     add("black_frames", not blk, [f"{s:.2f}–{e:.2f}" for s, e in blk], "чёрные кадры — проверить переходы")
 
+    low = empty_bottom(a.video)
+    add("empty_bottom", not low, [f"{s:.1f}–{e:.1f}" for s, e in low],
+        "низ кадра пустой: предмет, фото или человека — крупнее, до края кадра (frame.md, «Две зоны»); так задумано — оставь")
+
     if a.segments and a.segments.exists():
         frame = 1 / a.fps
-        for s in json.loads(a.segments.read_text(encoding="utf-8")):
+        for s in json.loads(a.segments.read_text(encoding="utf-8-sig")):
             if s.get("service") == "self":  # own recording: one take, segments are parts of it (selfrec.py)
                 continue
             if s.get("clip_duration") is None:
@@ -156,7 +186,7 @@ def main() -> None:
     report = {"video": str(a.video), "checks": checks,
               "images": ["contact_sheet.png", "safe_zone.png"],
               "manual": ["посмотреть contact_sheet.png: переходы, повторяющиеся сцены, читаемость",
-                         "посмотреть safe_zone.png: важный текст не заходит в красные зоны",
+                         "посмотреть safe_zone.png: текст и глаза не в красных зонах, предметы и фото занимают весь кадр",
                          "орфография текста на экране", "губы аватара на кадрах клипов", "звук на слух — пользователь"]}
     (a.out / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
     mark = {True: "OK", False: "ПРОБЛЕМА", None: "—"}

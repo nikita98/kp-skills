@@ -22,7 +22,7 @@ project files. No API key, no requests to api.heygen.com.
 Per-segment overrides in segments.json: "look", "motion_prompt", "engine".
 Voice: the whole script in one create_speech call. Avatar video: ONLY the segments where the talking head is on
 screen (about 30% of the voice); montage parts get no avatar video. `upload-list` refuses segments longer than 60%
-of the voice without --allow-long (credits). Connector tools and parameters: ../references/heygen.md
+of the voice without --allow-long (credits). Connector tools and parameters: ../references/modes/avatar.md
 """
 from __future__ import annotations
 
@@ -195,7 +195,7 @@ def load_script_text(script_path: Path, hook_id: str | None = None, lenient: boo
             die("в сценарии не выбран хук (hooks[].chosen)")
     if chosen and blocks and hook_repeated(chosen[0]["text"], blocks[0]):
         msg = (f"хук «{chosen[0]['text']}» повторяется в начале первого блока — голос прочитает его дважды. "
-               "Хук хранится только в hooks[], блоки начинаются после него (formats.md, «Сценарий»).")
+               "Хук хранится только в hooks[], блоки начинаются после него (references/stages/script.md).")
         if not lenient:
             die(msg + " Исправь сценарий (новая версия _vN) и покажи пользователю.")
         print("ВНИМАНИЕ: " + msg, file=sys.stderr)

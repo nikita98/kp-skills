@@ -14,3 +14,5 @@ Config.setColorSpace('bt709');
 // A keyframe at least every 2 s at 30 fps: scripts/patch.mjs re-renders only the frames
 // between keyframes around an edited scene, so shorter GOPs mean shorter patches.
 Config.setGopSize(60);
+// The GPU (--gl=angle) is switched on in scripts/util.mjs, not here: a flag can be dropped for a second
+// try when angle does not start, and --gl overrides this file anyway.

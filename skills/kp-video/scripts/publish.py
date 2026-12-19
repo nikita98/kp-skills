@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Publishing a finished video to Instagram Reels, YouTube Shorts and TikTok through an autoposting service:
 Buffer (free, up to 3 channels, BUFFER_API_KEY) or SmmBox (paid, many accounts, SMMBOX_API_KEY).
-The user's «да» comes first: without --go the script only shows what will go where (references/publish.md).
+The user's «да» comes first: without --go the script only shows what will go where (references/stages/publish.md).
 
   python publish.py status                                 services, keys and connected accounts (ids for post.json)
   python publish.py post --folder <video folder>           preview: file, texts, accounts, checks; nothing is posted
@@ -9,10 +9,10 @@ The user's «да» comes first: without --go the script only shows what will go
         [--to youtube,instagram,tiktok] [--again]
   python publish.py check --folder <video folder>          update statuses and links of published posts
 
-Input: <video folder>/publish/post.json (references/formats.md, «publish/post.json»): "service" — buffer|smmbox
+Input: <video folder>/publish/post.json (references/stages/publish.md): "service" — buffer|smmbox
 (default: smmbox if its key is set, else buffer); per platform "channel" — account id from `status` (needed when
 the service has several accounts of one platform). Log: publish/log.json; a file already posted to a platform is
-skipped without --again. Keys live in ~/.kp-video/keys.env (keys.py --open) and are never printed.
+skipped without --again. Keys live in ~/.kp-video/keys.env (guide.py --open --key NAME) and are never printed.
 
 Exit codes: 0 ok; 1 error; 2 something is not connected (the message says what to do); 3 the video does not fit;
 5 some platforms failed (the others are posted). KP_PUBLISH_BASE=<url> sends every API request to a test server.
@@ -131,7 +131,7 @@ def sha256(path: Path) -> str:
 
 def read_log(folder: Path) -> list[dict]:
     try:
-        return json.loads((folder / "publish" / "log.json").read_text(encoding="utf-8"))
+        return json.loads((folder / "publish" / "log.json").read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         return []
 
@@ -192,7 +192,7 @@ class Service:
         self.name = name
         self.title, self.key_name, self.connect_url = SERVICES[name]
         if not key(self.key_name):
-            raise Fail(f"{self.title}: нет {self.key_name} — подключите: python scripts/keys.py --open {self.key_name} (setup.md, «Публикация»)", 2)
+            raise Fail(f"{self.title}: нет {self.key_name} — подключите: python scripts/guide.py --open --key {self.key_name} (setup.md, «Публикация»)", 2)
         if name == "buffer":
             from buffer_api import BufferClient
             self.client = BufferClient(key(self.key_name))
@@ -268,7 +268,7 @@ def service_for(entry_or_post: dict) -> Service:
 
 # ---------- commands ----------
 def cmd_status(a) -> int:
-    print("Публикация (ключи — ~/.kp-video/keys.env, python scripts/keys.py --open):")
+    print("Публикация (ключи — ~/.kp-video/keys.env, python scripts/guide.py --open --tab connect):")
     missing = 0
     for name, (title, key_name, url) in SERVICES.items():
         if not key(key_name):
@@ -289,7 +289,7 @@ def cmd_status(a) -> int:
             for x in rows:
                 print(f"    ok  {TITLES[p]}: {x['name']} — id {x['id']}" + (f" ({x['type']})" if x.get("type") else ""))
     if not key("BUFFER_API_KEY") and not key("SMMBOX_API_KEY"):
-        print("Сервис не подключён: Buffer (бесплатно) или SmmBox (платно) — python scripts/keys.py --open BUFFER_API_KEY")
+        print("Сервис не подключён: Buffer (бесплатно) или SmmBox (платно) — python scripts/guide.py --open --key BUFFER_API_KEY")
         return 2
     return 2 if missing else 0
 
@@ -299,9 +299,9 @@ def cmd_post(a) -> int:
     require_unchanged(folder, "публикация")
     pj = folder / "publish" / "post.json"
     try:
-        post = json.loads(pj.read_text(encoding="utf-8"))
+        post = json.loads(pj.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError) as e:
-        raise Fail(f"не прочитать {pj}: {e} (формат — references/formats.md, «publish/post.json»)")
+        raise Fail(f"не прочитать {pj}: {e} (формат — references/stages/publish.md)")
     src = (folder / post.get("file", "")).resolve() if post.get("file") else None
     if not src or not src.is_file():
         raise Fail(f"нет файла ролика {post.get('file')!r} (поле file в post.json, путь от папки ролика)")

@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
 """Screen-time shares of a video by shot type, from storyboard/storyboard.json, against the targets of kp-video
-(references/storyboard.md, «Доли экранного времени»):
+(references/stages/storyboard.md, «Доли экранного времени»):
 
   avatar on screen      the share from «Аватар на экране» in topic.md / brief.md (default 30%), ±5 points;
-                        «нет» - no avatar shots at all
+                        «нет» - no avatar shots at all. Counts avatar + overlay: both need a HeyGen clip (credits)
   own recording         (the video folder has self/take.json, selfrec.py) the person - 50%, ±5 points
-  montage               the rest: motion + broll + image + product + overlay (graphics over the person in the
-                        background count as montage)
+  montage               the rest: motion + broll + image + product + clip; in own recordings also overlay
+                        (graphics over the person in the background), the recording costs nothing
   image (static pictures: photos, screenshots, illustrations)   at most 10% of the video, taken from montage
   product (shots of the user's product)   only reported; a minimum only from an own scenario («товар 30%»)
   clip (fragments of popular videos, footage.py clip)   10-20% when the user wants them («Вставки из роликов: да»
                         in topic.md / brief.md); otherwise only reported
   own scenario          progress.json "scenario": <slug> -> ~/.kp-video/scenarios/<slug>.md, line «Доли:»
-                        (references/mode-custom.md): «нет» - no targets, the shares are only reported;
+                        (references/modes/custom.md): «нет» - no targets, the shares are only reported;
                         «в кадре 40%, товар 20%, картинки 15%» - these numbers replace the defaults
 
   python shares.py --folder <video folder>             table + verdict; exit 4 if a target is missed
@@ -52,9 +52,9 @@ def field(path: Path, name: str) -> str | None:
 
 
 def scenario(folder: Path) -> dict | None:
-    """Targets of the user's own scenario, if the video uses one (references/mode-custom.md)."""
+    """Targets of the user's own scenario, if the video uses one (references/modes/custom.md)."""
     try:
-        slug = json.loads((folder / "progress.json").read_text(encoding="utf-8")).get("scenario")
+        slug = json.loads((folder / "progress.json").read_text(encoding="utf-8-sig")).get("scenario")
     except (OSError, ValueError):
         return None
     if not slug:
@@ -119,7 +119,7 @@ def main() -> int:
     a = ap.parse_args()
     sb_path = a.folder / "storyboard" / "storyboard.json"
     try:
-        sb = json.loads(sb_path.read_text(encoding="utf-8"))
+        sb = json.loads(sb_path.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError) as e:
         print(f"ОШИБКА: не прочитать {sb_path}: {e}", file=sys.stderr)
         return 1
@@ -137,16 +137,17 @@ def main() -> int:
         print("ОШИБКА: в раскадровке нет сцен с длительностью", file=sys.stderr)
         return 1
     pct = {t: round(100 * v / total, 1) for t, v in secs.items()}
-    montage = round(100 - pct["avatar"], 1)
     tg = targets(a.folder)
+    person = pct["avatar"] if tg["self"] else round(100 * (secs["avatar"] + secs["overlay"]) / total, 1)
+    montage = round(100 - person, 1)
     who = "человек" if tg["self"] else "аватар"
     problems = []
     if tg["free"]:
         pass  # own scenario with «Доли: нет»: the shares are only reported
-    elif tg["avatar"] == 0 and pct["avatar"] > 0:
-        problems.append(f"аватар {pct['avatar']}%, а в настройках «без аватара»")
-    elif tg["avatar"] > 0 and abs(pct["avatar"] - tg["avatar"]) > AVATAR_TOL:
-        problems.append(f"{who} в кадре {pct['avatar']}% — цель {tg['avatar']:g}% ±{AVATAR_TOL:g}")
+    elif tg["avatar"] == 0 and person > 0:
+        problems.append(f"аватар {person}%, а в настройках «без аватара»")
+    elif tg["avatar"] > 0 and abs(person - tg["avatar"]) > AVATAR_TOL:
+        problems.append(f"{who} в кадре {person}%" + ("" if tg["self"] else " (сцены avatar и overlay)") + f" — цель {tg['avatar']:g}% ±{AVATAR_TOL:g}")
     if pct["image"] > tg["image_max"] and not tg["free"]:
         problems.append(f"картинки {pct['image']}% — не больше {tg['image_max']:g}%")
     if tg["clips_wanted"] and not tg["free"] and not CLIP_RANGE[0] <= pct["clip"] <= CLIP_RANGE[1]:
@@ -156,7 +157,7 @@ def main() -> int:
     if unknown:
         problems.append(f"у сцен {', '.join(map(str, unknown))} нет типа shot из {'|'.join(TYPES)} (посчитаны как моушн)")
     out = {"total_s": round(total, 2), "seconds": {t: round(v, 2) for t, v in secs.items()}, "percent": pct,
-           "montage_percent": montage, "targets": {"avatar": tg["avatar"], "avatar_tolerance": AVATAR_TOL,
+           "person_percent": person, "montage_percent": montage, "targets": {"avatar": tg["avatar"], "avatar_tolerance": AVATAR_TOL,
            "image_max": None if tg["free"] else tg["image_max"],
            "product_min": tg["product_min"] if tg["product_mode"] and not tg["free"] else None,
            "clip_range": list(CLIP_RANGE) if tg["clips_wanted"] and not tg["free"] else None},
@@ -175,7 +176,7 @@ def main() -> int:
             if secs[t]:
                 name = "человек в кадре" if t == "avatar" and tg["self"] else NAMES[t]
                 print(f"  {name:<19} {secs[t]:6.1f} с  {pct[t]:5.1f}%")
-        print(f"  монтаж всего        {total - secs['avatar']:6.1f} с  {montage:5.1f}%")
+        print(f"  монтаж всего        {total * montage / 100:6.1f} с  {montage:5.1f}%")
         if tg["free"]:
             print("Целей нет: в своём сценарии «Доли: нет» — доли только для отчёта")
         else:

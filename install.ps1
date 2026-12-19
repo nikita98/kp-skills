@@ -3,7 +3,7 @@
 #   irm https://raw.githubusercontent.com/nikita98/kp-skills/main/install.ps1 | iex
 # Переменные (для проверки и форков): KP_SKILLS_REPO (owner/repo), KP_SKILLS_REF (ветка), KP_SKILLS_ZIP (URL или
 # путь к zip), KP_SKILLS (имена скиллов через пробел), KP_NO_PROGRAMS=1 — только скилл, без программ,
-# KP_HOME — другая папка вместо .kp-video.
+# KP_HOME — другая папка вместо .kp-video, KP_NO_GUIDE=1 — не открывать гайд в конце.
 # Весь код в функции: если загрузка оборвётся, недокачанный скрипт ничего не выполнит.
 
 function Install-KpSkills {
@@ -169,8 +169,8 @@ function Install-KpSkills {
             Say 'Ставлю распознавание речи и yt-dlp в общее окружение .kp-video\venv…'
             if ((Exec 'python' @($sh, 'python', '--with', 'whisper')) -ne 0) { Warn 'распознавание речи не встало: агент поставит его при первой надобности.' }
             if ((Exec 'python' @($sh, 'python', '--with', 'ytdlp')) -ne 0) { Warn 'yt-dlp не встал: агент поставит его перед скачиванием роликов.' }
-            Say 'Ставлю mediapipe для проверки губ (несколько сотен МБ)…'
-            if ((Exec 'python' @($sh, 'python', '--with', 'lipsync')) -ne 0) { Warn 'mediapipe не встал: губы аватара скилл проверит по кадрам глазами.' }
+            Say 'Ставлю mediapipe для слов и картинок за человеком (несколько сотен МБ)…'
+            if ((Exec 'python' @($sh, 'python', '--with', 'mask')) -ne 0) { Warn 'mediapipe не встал: слова и картинки за человеком пока недоступны, агент поставит его при первой надобности.' }
         }
         if (Node-Ok) {
             Say 'Ставлю Remotion для монтажа один раз на компьютер (~300 МБ, 1–2 мин)…'
@@ -186,8 +186,25 @@ function Install-KpSkills {
     Say ("  ffmpeg: " + $(if ((Have 'ffmpeg') -and (Have 'ffprobe')) { 'есть' } else { 'нет' }))
     if ($found.Count -gt 0) {
         Say "Агенты: $($found -join ', '). Скилл в %USERPROFILE%\.agents\skills (Codex, OpenCode, Kimi Code, Gemini CLI, Cursor и др.)$(if ($found -contains 'Claude Code') { ' и %USERPROFILE%\.claude\skills (Claude Code)' })."
-        Say 'Закройте и откройте терминал и агента заново, затем напишите, например: «сделай рилс про …».'
-        Say 'Агент сам откроет гайд и поможет подключить сервисы. Гайд: https://claude.ai/artifact/UCdZb1jGJQ2xXNJzzA5GuF'
+        # 5. Гайд: дальше пользователь идёт по нему (guide.py — гайд с полями для ключей; без Python — файлом без полей)
+        $skillDir = Join-Path $env:USERPROFILE '.agents\skills\kp-video'
+        $guideFile = Join-Path $kp 'guide.html'
+        if (Test-Path -LiteralPath (Join-Path $skillDir 'assets\guide\index.html')) {
+            New-Item -ItemType Directory -Path $kp -Force | Out-Null
+            Copy-Item -LiteralPath (Join-Path $skillDir 'assets\guide\index.html') -Destination $guideFile -Force
+            $url = $null
+            if ($env:KP_NO_GUIDE -ne '1') {
+                if (Py-Ok) { $url = Run 'python' @((Join-Path $skillDir 'scripts\guide.py'), '--open', '--url') }
+                if (-not $url) { try { Start-Process $guideFile } catch {} }
+            }
+            Say ''
+            Say 'Дальше — гайд в браузере: в нём по шагам, что делать, начиная с открытия агента.'
+            if ($url) {
+                Say '  Гайд уже открыт. Ссылка на него (Ctrl + щелчок; работает, пока гайд открыт):'
+                Say "  $url"
+            }
+            Say '  Закрыли гайд — напишите агенту: «открой гайд kp-video».'
+        }
     } else {
         Say 'ИИ-агент не найден. Скилл положен в %USERPROFILE%\.agents\skills — его увидит любой агент, который вы поставите:'
         Say '  Claude Code — https://claude.com/product/claude-code (после установки запустите эту команду ещё раз)'
