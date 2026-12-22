@@ -6,12 +6,12 @@ Values are never printed.
   python keys.py --project <dir> --stage research    keys of one stage; exit code 2 if a needed one is missing
   python keys.py --open [NAME ...]                   add empty NAME= lines (all keys if none given) with hints to
                                                      ~/.kp-video/keys.env and open it in Notepad / TextEdit / the
-                                                     default editor (when the guide does not start)
+                                                     default editor (when the app does not start)
   python keys.py --check                             check every saved key with a free request; exit 2 if one fails
   python keys.py --save NAME < key.txt               when the user sent a key in the chat: the value is read from
                                                      stdin, never from the command line
 
-All keys are needed: ScrapeCreators for research, one of Buffer or SmmBox for publishing. HeyGen needs no key:
+Needed: ScrapeCreators for research and one of Buffer or SmmBox for publishing. HeyGen needs no key:
 voice and avatar go through the HeyGen connector. Lookup order: shared.key_files (environment first).
 Python 3.10+, stdlib only.
 """
@@ -47,7 +47,7 @@ NAMES = [k[0] for k in KEYS]
 STAGES = sorted({k[1] for k in KEYS})
 HEADER = ("# Ключи сервисов kp-video для всех проектов этого компьютера. Не отправляйте этот файл никому.\n"
           "# Вставьте ключ после знака = без пробелов и кавычек, сохраните файл (Ctrl+S) и напишите агенту «готово».\n"
-          "# Нужны все ключи; для публикации — Buffer или SmmBox. Где взять ключ — гайд, вкладка «Подключения» (агенту: «открой гайд kp-video»).")
+          "# Нужны ScrapeCreators (поиск конкурентов) и один из двух: Buffer или SmmBox (публикация). Где взять ключ — приложение kp-video, раздел «Подключения» (агенту: «открой приложение kp-video»).")
 
 
 # ---------- where keys are ----------
@@ -295,9 +295,9 @@ def main() -> int:
             print(f"{'есть' if r['set'] else 'НЕТ '}  {r['key']:<24} {r['stage']:<9} {r['what']}"
                   + (f"  [{r['where']}]" if r["set"] else f"  → setup.md, «{r['setup_card']}»"))
         if missing_required:
-            print("Не хватает: " + "; ".join(missing_required) + ". Подключить: python scripts/guide.py --open --key "
-                  "<ИМЯ> — гайд откроется на карточке сервиса, пользователь вставит ключ, гайд проверит и сохранит его. "
-                  "Гайд не запустился — python scripts/keys.py --open <ИМЯ> (Блокнот).")
+            print("Не хватает: " + "; ".join(missing_required) + ". Подключить: python scripts/app.py --open --key "
+                  "<ИМЯ> — приложение откроется на карточке сервиса, пользователь вставит ключ, приложение проверит и сохранит его. "
+                  "Приложение не запустилось — python scripts/keys.py --open <ИМЯ> (Блокнот).")
         if a.stage == "publish":
             print("Подключённые аккаунты — python scripts/publish.py status; порядок — references/stages/publish.md.")
     return 2 if missing_required else 0

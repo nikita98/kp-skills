@@ -1,20 +1,21 @@
 # Файлы проекта и ролика
 
-Справка: где что лежит и что пишут скрипты. Формат того, что пишешь ты, — в файле своего этапа: `brief.md` и `topic.md` — `stages/start.md`; `research/*` — `stages/research.md`; `meta.json` образца — `tasks/ref-video.md`; `brand.json` — `stages/style.md`; `ideas.json` — `stages/ideas.md`; сценарий — `stages/script.md`; `storyboard.json` и `assets.json` — `stages/storyboard.md`; `report.md` — `stages/check.md`; `post.json` — `stages/publish.md`; `preferences.md` — `rules.md`; свой сценарий — `modes/custom.md`.
+Справка: где что лежит и что пишут скрипты. Формат того, что пишешь ты, — в файле своего этапа: `user/user.md` и `topic.md` — `stages/start.md`; `research/*` — `stages/research.md`; `meta.json` образца — `tasks/ref-video.md`; `user/brand.json` — `stages/style.md`; `ideas.json` — `stages/ideas.md`; сценарий — `stages/script.md`; `storyboard.json` и `assets.json` — `stages/storyboard.md`; `report.md` — `stages/check.md`; `post.json` — `stages/publish.md`; `user/preferences.md` — `rules.md`; свой сценарий — `modes/custom.md`.
 
 Время — секунды с тремя знаками от начала `voice.wav`.
 
 ## Папки
 ```
 <проект>/                     один эксперт или бренд
-  brief.md  preferences.md  brand.json  pronunciation.json
-  setup/                      страница настроек; settings.json — последний выбор
-  fonts/                      свои шрифты пользователя
+  user/                       всё о пользователе
+    user.md                   кто он, чем занимается, что хочет и не хочет видеть в роликах, аккаунты, каналы публикации
+    preferences.md            правила и журнал его правок
+    brand.json  fonts/        цвета, шрифты, логотип, бренд-кит; свои файлы шрифтов
+    pronunciation.json        как произносить его бренды и имена
   remotion/                   проект Remotion: videos.json — реестр, public/<video_id>/ — данные роликов (npm run sync),
                               node_modules — ссылка на общий Remotion
   topics/<тема>/
     topic.md  ideas.json
-    results.md                просмотры своих роликов (results.py)
     research/
       index.md  styles.json
       <ГГГГ-ММ-ДД>/           снимок: search_*.json, similar_*.json, accounts*.json, table.md, competitors.md, research.md;
@@ -26,16 +27,19 @@
       script/                 script_vN.md, script_vN.json
       raw/                    копии записей пользователя и расшифровки
       self/                   своя запись: take_vN.mp4, take.json (или voice.json — только голос)
-      audio/                  voice.wav, words.json, captions.json, probe*.*, tts_*.*, old/<время>/ — прежние озвучки
+      audio/                  voice.wav, words.json, captions.json, probe*.*, tts_*.*, old/<время>/ — прежние озвучки;
+                              своя запись после clean_voice.py: voice.wav — обработанный голос, voice_raw.wav — как записано,
+                              voice_before.wav — без обработки на той же громкости, voice_clean.json — настройки
       avatar/                 segments.json, vN.wav, vN.webm|mp4
       storyboard/             storyboard.md, storyboard.json
       assets/                 материалы, assets.json; sources/ — оригиналы роликов, в рендер не идут
       mask/                   человек без фона и лицо для слов и картинок за ним (mask.py)
       out/                    test_vN, draft_vN, render_vN, final_vN.mp4, cover_vN.png
       qa/                     report.*, contact_sheet.png, safe_zone.png, shares.json, final_check.json; draft/ — то же по черновику
-      publish/                post.json, log.json, results.json, upload.mp4
+      publish/                post.json, log.json, upload.mp4
       work/<задача>/          черновики субагентов; sheets/ — листы кадров (sheet.py)
-~/.kp-video/                  общее на компьютер (KP_HOME): keys.env, venv/, remotion/<версии>/, scenarios/<slug>.md
+~/.kp-video/                  общее на компьютер (KP_HOME): keys.env, venv/, remotion/<версии>/, scenarios/<slug>.md,
+                              projects.json — проекты для приложения, app-server.json и app.html — само приложение
 ```
 `video_id` = `<тема>_<папка ролика>`; id композиции Remotion — он же с `-` вместо `_`, обложка — `<id>-cover`.
 
@@ -99,11 +103,4 @@
 [{"platform": "youtube", "file": "out/final_v2.mp4", "sha256": "…", "at": "2026-12-06T14:05:11+03:00",
   "via": "buffer", "channel_id": "yt1", "status": "published", "id": "post123", "url": "https://youtube.com/shorts/VID123"}]
 ```
-`via` — `buffer` | `smmbox` | `manual` (ссылку на ролик, выложенный вручную, добавил `results.py link`); `channel_id` — аккаунт. `status`: `processing` (сервис принял пост) | `published` (вышел, после `check`) | `sent` (личный Instagram в Buffer: напоминание отправлено, ждёт пользователя) | `failed` (с `error`). Файл с тем же `sha256` на ту же площадку повторно не публикуется без `--again`.
-
-## publish/results.json — `results.py`
-```json
-[{"platform": "tiktok", "url": "https://…", "account": "me", "published": "2026-12-06", "measured": "2026-12-10T12:00",
-  "age_days": 4, "views": 4200, "likes": 130, "median_views": 1500, "ratio": 2.8}]
-```
-Все замеры ролика; сводка темы — `results.md`.
+`via` — `buffer` | `smmbox`; `channel_id` — аккаунт. `status`: `processing` (сервис принял пост) | `published` (вышел, после `check`) | `sent` (личный Instagram в Buffer: напоминание отправлено, ждёт пользователя) | `failed` (с `error`). Файл с тем же `sha256` на ту же площадку повторно не публикуется без `--again`.

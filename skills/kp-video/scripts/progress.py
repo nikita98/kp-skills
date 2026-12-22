@@ -35,7 +35,7 @@ MODE_FILE = {"avatar": "references/modes/avatar.md", "self": "references/modes/s
 # stage -> (what it is, references to read before it, checkpoint that closes it)
 STAGE_INFO = {
     "research": ("исследование конкурентов", ["references/stages/research.md"], None),
-    "visual": ("визуальная система и бренд-кит (страница настроек)", ["references/stages/style.md"], "A1"),
+    "visual": ("визуальная система и бренд-кит (раздел «Стиль» приложения)", ["references/stages/style.md"], "A1"),
     "ideas": ("банк идей и выбор идеи", ["references/stages/ideas.md"], "A2"),
     "script": ("сценарий с разметкой произношения", ["references/stages/script.md"], "B"),
     "voice": ("голос: озвучка или запись", ["<режим>"], "C"),
@@ -68,8 +68,9 @@ def load(d: Path) -> dict:
 
 
 def has_brand(d: Path) -> bool:
-    """brand.json of the topic or of the project around <project>/topics/<topic>/videos/<video>/."""
-    return any((p / "brand.json").is_file() for p in list(d.resolve().parents)[:4])
+    """<topic>/brand.json or <project>/user/brand.json around <project>/topics/<topic>/videos/<video>/."""
+    up = list(d.resolve().parents)
+    return (len(up) > 1 and (up[1] / "brand.json").is_file()) or (len(up) > 3 and (up[3] / "user" / "brand.json").is_file())
 
 
 def hold(d: Path, token: str | None) -> tuple[int, str]:

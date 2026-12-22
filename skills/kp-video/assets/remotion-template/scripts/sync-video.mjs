@@ -5,7 +5,7 @@
 //
 // <video_dir>  ../topics/<topic>/videos/2026-12-01_slug  -> video_id <topic>_2026-12-01_slug
 //              (old layout ../videos/2026-12-01_slug -> video_id = folder name)
-// --brand      brand.json (default: the nearest one above <video_dir>: topic folder, then project)
+// --brand      brand.json (default: the nearest one above <video_dir>: topic folder, then <project>/user/)
 // --no-measure skip ffmpeg loudness measurement
 //
 // Copies (same relative paths): audio/voice.wav, audio/words.json, audio/captions.json,
@@ -246,10 +246,10 @@ for (const sc of (storyboard?.scenes ?? []).filter((s) => s.effects?.length)) {
 }
 
 // ---------- brand ----------
-// Nearest brand.json above the video folder: <topic>/brand.json (if a topic has its own), then the project's.
+// Nearest brand.json above the video folder: <topic>/brand.json (if a topic has its own), then <project>/user/brand.json.
 const findBrand = () => {
-  for (const up of [2, 4]) {
-    const p = path.join(videoDir, ...Array(up).fill('..'), 'brand.json');
+  for (const up of [['..', '..'], ['..', '..', '..', '..', 'user']]) {
+    const p = path.join(videoDir, ...up, 'brand.json');
     if (fs.existsSync(p)) return p;
   }
   die(`brand.json not found above ${videoDir}; pass --brand <path>`);

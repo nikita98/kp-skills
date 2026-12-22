@@ -4,7 +4,7 @@
   python transcribe.py files <video or audio> [more…] [--out-dir <folder>]     competitor videos without subtitles:
                                                                                <name>.transcript.json, .srt, .txt
   python transcribe.py voice --folder <video folder> --script script/script_v2.json [--audio audio/voice.wav]
-                             [--pron <project>/pronunciation.json]
+                             [--pron <project>/user/pronunciation.json]
         voice-over WITHOUT HeyGen timings (user's own recording, another TTS): audio/words.json and audio/captions.json
         in the skill's format (words of the SCRIPT with timings of the recognized speech) + audio/words_check.json:
         script words the recognizer did not hear and heard words that are not in the script - check them.
@@ -197,6 +197,8 @@ def cmd_voice(a, model) -> int:
         print(f"  Распознано иначе, таймкод взят ({len(differ)}): " + ", ".join(differ[:20]) + (" …" if len(differ) > 20 else ""))
     if extra:
         print(f"  Услышано, но нет в сценарии ({len(extra)}): " + ", ".join(extra[:20]) + (" …" if len(extra) > 20 else ""))
+    if any((d / "self" / n).is_file() for n in ("take.json", "voice.json")) and not (out / "voice_clean.json").is_file():
+        print("ЗАМЕТКА: голос записи не обработан — clean_voice.py --folder <папка ролика>; таймкоды от этого не изменятся.")
     if share < 0.85:
         print("ПРОВЕРИТЬ: совпало меньше 85% — озвучка может не соответствовать сценарию (другая версия текста, "
               "оговорки). Сверь с пользователем до субтитров и монтажа.")

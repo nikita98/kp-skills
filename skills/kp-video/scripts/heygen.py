@@ -2,7 +2,7 @@
 HeyGen plan) does every call to HeyGen; this script prepares what the agent sends and turns what came back into
 project files. No API key, no requests to api.heygen.com.
 
-  python heygen.py text --script script/script_v1.json --out audio [--pron ../../../../pronunciation.json]
+  python heygen.py text --script script/script_v1.json --out audio [--pron ../../../../user/pronunciation.json]
         [--probe audio/probe.json --pick 2 | --speed 1.1 --expressiveness 0.6] [--professional]
       text for create_speech (hook + blocks, markup applied) -> audio/tts_text.txt, parameters -> audio/tts_next.json;
       before a hook is chosen prints the length for every hook and writes nothing

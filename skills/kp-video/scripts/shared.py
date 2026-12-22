@@ -3,13 +3,14 @@
 
 Projects and videos stay in their own folders; heavy tools do not:
   ~/.kp-video/venv/                 one Python environment: mediapipe (effect masks), faster-whisper (speech to text),
+                                    torch (clean_voice.py, only for own recordings),
                                     yt-dlp (competitors' videos)
   ~/.kp-video/remotion/<hash>/      one Remotion install (node_modules ~300 MB + Chrome ~130 MB) per set of versions
                                     of assets/remotion-template/package.json; <project>/remotion/node_modules is a
                                     link to it (Windows: junction, no admin rights needed)
   ~/.cache/huggingface/             speech models of faster-whisper (the library's own cache, shared with other apps)
-  ~/.cache/kp-video/                models of mask.py
-  ~/.kp-video/keys.env              API keys, one file for all projects (the user pastes keys in the guide, guide.py; keys.py --open; .env of a project overrides)
+  ~/.cache/kp-video/                models of mask.py and clean_voice.py
+  ~/.kp-video/keys.env              API keys, one file for all projects (the user pastes keys in the app, app.py; keys.py --open; .env of a project overrides)
 Another place for ~/.kp-video: environment variable KP_HOME.
 
   python shared.py status                                  what is installed where, sizes
@@ -27,6 +28,7 @@ import argparse
 import hashlib
 import json
 import os
+import platform
 import shutil
 import subprocess
 import sys
@@ -38,7 +40,11 @@ GROUPS = {  # name -> (pip packages, modules that must import)
     "mask": (["mediapipe", "numpy"], ["mediapipe", "numpy"]),
     "whisper": (["faster-whisper>=1.1"], ["faster_whisper"]),
     "ytdlp": (["yt-dlp[default,curl-cffi]"], ["yt_dlp"]),
+    # clean_voice.py, only for own recordings. The last torch for Intel Macs is 2.2, built for numpy 1.
+    "voice": (["torch>=2.2", "numpy<2" if sys.platform == "darwin" and platform.machine() == "x86_64" else "numpy"],
+              ["torch", "numpy"]),
 }
+PIP_NET = {"PIP_RESUME_RETRIES": "30", "PIP_RETRIES": "10", "PIP_TIMEOUT": "60"}  # big wheels over a weak connection
 
 
 def die(msg: str, code: int = 1) -> None:
@@ -175,7 +181,9 @@ def cmd_python(a) -> int:
             print(f"{g}: уже есть")
             continue
         print(f"{g}: ставлю {' '.join(pkgs)} (один раз на компьютер, несколько минут)…")
-        r = subprocess.run([str(py), "-m", "pip", "install", "--quiet", "--disable-pip-version-check", *pkgs])
+        cpu = ["--extra-index-url", "https://download.pytorch.org/whl/cpu"] if g == "voice" and sys.platform == "linux" else []
+        r = subprocess.run([str(py), "-m", "pip", "install", "--quiet", "--disable-pip-version-check", *cpu, *pkgs],
+                           env={**PIP_NET, **os.environ})
         if r.returncode != 0 or not has_modules(py, mods):
             die(f"{g}: не поставилось")
         print(f"{g}: готово")
@@ -290,6 +298,9 @@ def cmd_status(a) -> int:
     print(f"  Модели распознавания ({hf}): " + (", ".join(f"{m.name.split('--')[-1]} {mb(du(m))}" for m in models) or "нет"))
     face = Path(os.environ.get("KP_CACHE") or Path.home() / ".cache" / "kp-video") / "face_landmarker.task"
     print(f"  Модель лица: {'есть' if face.is_file() else 'нет (скачается при первом mask.py)'}")
+    voice = [face.with_name(n) for n in ("mossformer2-se-48k.pt", "lavasr-v2.bin")]
+    print("  Модели обработки голоса: " + ("есть" if all(p.is_file() for p in voice)
+                                           else "нет (скачаются при первом clean_voice.py, нужны только для своей записи)"))
     return 0
 
 

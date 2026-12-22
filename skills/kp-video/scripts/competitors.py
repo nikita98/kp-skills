@@ -65,7 +65,7 @@ def load_env(path):
 def need(name):
     v = os.environ.get(name)
     if not v:
-        sys.exit("Missing %s: connect it in the guide (python guide.py --open --key %s)." % (name, name))
+        sys.exit("Missing %s: connect it in the app (python app.py --open --key %s)." % (name, name))
     return v
 
 

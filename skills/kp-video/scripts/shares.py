@@ -2,7 +2,7 @@
 """Screen-time shares of a video by shot type, from storyboard/storyboard.json, against the targets of kp-video
 (references/stages/storyboard.md, «Доли экранного времени»):
 
-  avatar on screen      the share from «Аватар на экране» in topic.md / brief.md (default 30%), ±5 points;
+  avatar on screen      the share from «Аватар на экране» in topic.md / user/user.md (default 30%), ±5 points;
                         «нет» - no avatar shots at all. Counts avatar + overlay: both need a HeyGen clip (credits)
   own recording         (the video folder has self/take.json, selfrec.py) the person - 50%, ±5 points
   montage               the rest: motion + broll + image + product + clip; in own recordings also overlay
@@ -10,7 +10,7 @@
   image (static pictures: photos, screenshots, illustrations)   at most 10% of the video, taken from montage
   product (shots of the user's product)   only reported; a minimum only from an own scenario («товар 30%»)
   clip (fragments of popular videos, footage.py clip)   10-20% when the user wants them («Вставки из роликов: да»
-                        in topic.md / brief.md); otherwise only reported
+                        in topic.md / user/user.md); otherwise only reported
   own scenario          progress.json "scenario": <slug> -> ~/.kp-video/scenarios/<slug>.md, line «Доли:»
                         (references/modes/custom.md): «нет» - no targets, the shares are only reported;
                         «в кадре 40%, товар 20%, картинки 15%» - these numbers replace the defaults
@@ -42,7 +42,7 @@ CLIP_RANGE = (10.0, 20.0)
 
 
 def field(path: Path, name: str) -> str | None:
-    """Value of a «Поле: значение» line in brief.md / topic.md."""
+    """Value of a «Поле: значение» line in user/user.md / topic.md."""
     try:
         text = path.read_text(encoding="utf-8-sig")
     except OSError:
@@ -82,7 +82,7 @@ def targets(folder: Path) -> dict:
     topic = folder.parent.parent if folder.parent.name == "videos" else None
     project = topic.parent.parent if topic and topic.parent.name == "topics" else None
     raw = None
-    for f in ([topic / "topic.md"] if topic else []) + ([project / "brief.md"] if project else []):
+    for f in ([topic / "topic.md"] if topic else []) + ([project / "user" / "user.md"] if project else []):
         raw = field(f, "Аватар на экране")
         if raw:
             break
@@ -92,7 +92,7 @@ def targets(folder: Path) -> dict:
         m = re.search(r"\d+", raw or "")
         avatar = float(m.group()) if m else 30.0
     clips = None
-    for f in ([topic / "topic.md"] if topic else []) + ([project / "brief.md"] if project else []):
+    for f in ([topic / "topic.md"] if topic else []) + ([project / "user" / "user.md"] if project else []):
         clips = field(f, "Вставки из роликов")
         if clips:
             break

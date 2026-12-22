@@ -7,13 +7,15 @@ no TTS, no avatar, no HeyGen credits.
   python selfrec.py prepare --folder <video folder> <file> [<file> ...]
       files in the given order -> self/take_vN.mp4 (1080x1920, 30 fps, H.264 + AAC; a horizontal or other-size
       video is scaled to cover 9:16 and cropped around the centre) and audio/voice.wav from the same take.
-      Earlier audio/voice.wav and audio/words.json are moved to audio/old/<time>/. Then:
+      Earlier audio/voice*.wav and audio/words.json are moved to audio/old/<time>/. Then:
+      python clean_voice.py --folder <video folder>      (studio sound of the voice)
       python transcribe.py voice --folder <video folder> --script script/script_vN.json
 
   python selfrec.py voice --folder <video folder> <file> [<file> ...]
       voice only, no picture: the user records the voice-over on the phone (voice memo, any audio or video file) ->
       audio/voice.wav (48 kHz mono, files joined in the given order, silence over 0.6 s at the ends trimmed).
-      For example, the live voice over product shots or a process video. Then transcribe.py voice, as above.
+      For example, the live voice over product shots or a process video. Then clean_voice.py and
+      transcribe.py voice, as above.
 
   python selfrec.py segments --folder <video folder> [--take self/take_v1.mp4]
       after the storyboard: one segment per scene with shot "avatar" (the person in the frame) or "overlay"
@@ -38,6 +40,7 @@ from guard import protect, require_unchanged  # noqa: E402  approved files are c
 
 W, H, FPS = 1080, 1920, 30
 PERSON_SHOTS = ("avatar", "overlay")
+AUDIO = ("voice.wav", "voice_raw.wav", "voice_before.wav", "voice_clean.json", "words.json", "captions.json")
 
 
 def die(msg: str, code: int = 1) -> None:
@@ -114,7 +117,8 @@ def cmd_prepare(a) -> int:
             "size": [W, H], "fps": FPS, "voice": "audio/voice.wav", "made": time.strftime("%Y-%m-%d %H:%M:%S")}
     (folder / "self" / "take.json").write_text(json.dumps(info, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     print(f"Готово: {info['take']}, {dur:.1f} с; звук — audio/voice.wav.\n"
-          f"Дальше: python transcribe.py voice --folder {folder} --script script/script_vN.json "
+          f"Дальше: python clean_voice.py --folder {folder} (студийный звук), затем "
+          f"python transcribe.py voice --folder {folder} --script script/script_vN.json "
           f"(таймкоды слов по записи и сверка со сценарием)")
     return 0
 
@@ -122,7 +126,7 @@ def cmd_prepare(a) -> int:
 def move_old_audio(folder: Path) -> Path:
     audio = folder / "audio"
     audio.mkdir(parents=True, exist_ok=True)
-    old = [p for p in (audio / "voice.wav", audio / "words.json", audio / "captions.json") if p.exists()]
+    old = [p for p in (audio / n for n in AUDIO) if p.exists()]
     if old:
         dst = audio / "old" / time.strftime("%Y%m%d-%H%M%S")
         dst.mkdir(parents=True, exist_ok=True)
@@ -161,7 +165,8 @@ def cmd_voice(a) -> int:
     (folder / "self").mkdir(exist_ok=True)
     (folder / "self" / "voice.json").write_text(json.dumps(info, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     print(f"Готово: audio/voice.wav, {info['duration']:.1f} с — живой голос без картинки.\n"
-          f"Дальше: python transcribe.py voice --folder {folder} --script script/script_vN.json")
+          f"Дальше: python clean_voice.py --folder {folder} (студийный звук), затем "
+          f"python transcribe.py voice --folder {folder} --script script/script_vN.json")
     return 0
 
 

@@ -20,7 +20,7 @@ python <скилл>/scripts/shared.py remotion <проект>/remotion
 ```
 npm run sync -- ../topics/<topic>/videos/<папка ролика>
 ```
-Копирует в `public/<video_id>/` (те же относительные пути, что в папке ролика): `audio/voice.wav`, `audio/words.json`, `audio/captions.json`, `avatar/segments.json` и клипы, `storyboard/storyboard.json`, всю папку `assets/`. `brand.json` (по умолчанию ближайший выше папки ролика: папка темы, если у темы свой, иначе проекта; или `--brand <путь>`), его логотип и звуки бренд-кита — в `public/_brand/`. Пишет `public/<video_id>/meta.json`: длительность голоса, размеры клипов, наличие альфа-канала, громкость (LUFS) голоса, музыки и эффектов. Проверяет шрифты `brand.json` (есть в Google Fonts, есть кириллица) и записывает их импорты в `src/lib/fonts.generated.ts` — в сборку попадают только эти шрифты. Добавляет ролик в `videos.json` и печатает команды рендера.
+Копирует в `public/<video_id>/` (те же относительные пути, что в папке ролика): `audio/voice.wav`, `audio/words.json`, `audio/captions.json`, `avatar/segments.json` и клипы, `storyboard/storyboard.json`, всю папку `assets/`. `brand.json` (по умолчанию ближайший выше папки ролика: папка темы, если у темы свой, иначе `<проект>/user/`; или `--brand <путь>`), его логотип и звуки бренд-кита — в `public/_brand/`. Пишет `public/<video_id>/meta.json`: длительность голоса, размеры клипов, наличие альфа-канала, громкость (LUFS) голоса, музыки и эффектов. Проверяет шрифты `brand.json` (есть в Google Fonts, есть кириллица) и записывает их импорты в `src/lib/fonts.generated.ts` — в сборку попадают только эти шрифты. Добавляет ролик в `videos.json` и печатает команды рендера.
 
 Запускать заново после любой правки в папке ролика или `brand.json` (неизменённые файлы пропускаются).
 
