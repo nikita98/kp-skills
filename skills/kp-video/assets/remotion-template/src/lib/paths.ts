@@ -2,7 +2,7 @@ import {staticFile} from 'remotion';
 
 // public/ layout written by scripts/sync-video.mjs:
 //   public/_brand/brand.json (+ logo and kit sounds)
-//   public/<video_id>/...   same relative paths as in ../videos/<video_id>/
+//   public/<video_id>/...   same relative paths as in ../topics/<topic>/videos/<folder>/
 export const BRAND_DIR = '_brand';
 
 export const videoFile = (videoId: string, rel: string): string =>

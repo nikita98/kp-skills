@@ -226,10 +226,11 @@ def check_all() -> int:
 # ---------- main ----------
 
 def main() -> int:
-    try:
-        sys.stdout.reconfigure(encoding="utf-8")
-    except Exception:
-        pass
+    for s in (sys.stdout, sys.stderr):
+        try:
+            s.reconfigure(encoding="utf-8")
+        except Exception:
+            pass
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--project", help="папка проекта (читается её .env)")
     ap.add_argument("--stage", choices=STAGES, help="только ключи этого этапа")

@@ -6,9 +6,11 @@
 """
 from __future__ import annotations
 
+import http.client
 import json
 import mimetypes
 import os
+import socket
 import time
 import urllib.error
 import urllib.parse
@@ -23,6 +25,10 @@ PLATFORM = {v: k for k, v in SOCIAL.items()}
 
 class SmmboxError(Exception):
     pass
+
+
+class SmmboxUnknown(SmmboxError):
+    """The request may have been accepted: no readable answer. Never send a post again after it."""
 
 
 class SmmboxClient:
@@ -46,13 +52,18 @@ class SmmboxClient:
             if e.code == 429:
                 raise SmmboxError("SmmBox: лимит запросов (429), повторите позже") from None
             body = e.read().decode("utf-8", "replace")
-            raise SmmboxError(f"SmmBox: HTTP {e.code} {self._message(body)}".strip()) from None
-        except (urllib.error.URLError, TimeoutError, OSError):
-            raise SmmboxError("SmmBox: нет связи с сервисом") from None
+            error = SmmboxUnknown if e.code >= 500 else SmmboxError
+            raise error(f"SmmBox: HTTP {e.code} {self._message(body)}".strip()) from None
+        except urllib.error.URLError as e:
+            if isinstance(e.reason, (ConnectionRefusedError, socket.gaierror)):  # the request never left
+                raise SmmboxError("SmmBox: нет связи с сервисом") from None
+            raise SmmboxUnknown("SmmBox: связь оборвалась, ответа нет") from None
+        except (OSError, http.client.HTTPException):
+            raise SmmboxUnknown("SmmBox: связь оборвалась, ответа нет") from None
         try:
             d = json.loads(body)
         except ValueError:
-            raise SmmboxError("SmmBox: неверный ответ сервиса") from None
+            raise SmmboxUnknown("SmmBox: неверный ответ сервиса") from None
         if not isinstance(d, dict) or not d.get("success"):
             raise SmmboxError("SmmBox: " + (self._message(body) or "запрос не выполнен"))
         return d.get("response")
@@ -60,7 +71,7 @@ class SmmboxClient:
     def _message(self, body: str) -> str:
         try:
             err = json.loads(body).get("error") or {}
-            text = str(err.get("message") or err.get("code") or "")
+            text = err if isinstance(err, str) else str(err.get("message") or err.get("code") or "")
         except (ValueError, AttributeError):
             text = ""
         return text.replace(self.key, "***")[:300]
@@ -112,7 +123,7 @@ class SmmboxClient:
                            {"Content-Type": "application/json"})
         posts = (res or {}).get("posts") or []
         if not posts or not posts[0].get("id"):
-            raise SmmboxError("SmmBox: пост не создан")
+            raise SmmboxUnknown("SmmBox: в ответе нет номера поста")
         entry = {"id": posts[0]["id"], "status": "processing", "via": "smmbox", "channel_id": str(group["id"])}
         links = (res or {}).get("links") or []
         if links:

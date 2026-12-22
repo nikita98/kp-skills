@@ -5,6 +5,7 @@
 import React from 'react';
 import {AbsoluteFill, getRemotionEnvironment, spring, useCurrentFrame, useVideoConfig} from 'remotion';
 import {useVideo} from '../lib/context';
+import {fitWords} from '../lib/fit';
 import {SAFE, SAFE_BOX} from '../lib/kit';
 import type {SceneProps} from './index';
 
@@ -57,7 +58,7 @@ const Texts: React.FC<SceneProps & {bare: boolean}> = ({scene, bare}) => {
               style={{
                 fontFamily: fonts.display,
                 fontWeight: 700,
-                fontSize: 150,
+                fontSize: fitWords(it.text, {family: fonts.display, size: 150, room: SAFE_BOX.width - (bare ? 8 : 0)}),
                 lineHeight: 1,
                 color: i % 2 ? c('light') : c('accent'),
                 transform: `scale(${s})`,

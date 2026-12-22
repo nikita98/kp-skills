@@ -1,7 +1,7 @@
 node_modules/
 out/
 .render-modes.json
-# Video data is copied here by `npm run sync`; originals live in ../videos/<video_id>/
+# Video data is copied here by `npm run sync`; originals live in ../topics/<topic>/videos/<folder>/
 public/*
 !public/.gitkeep
 *.log

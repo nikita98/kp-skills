@@ -96,13 +96,15 @@ export const AvatarLayer: React.FC = () => {
       {data.segments.map((seg) => {
         const trim = seg.trim != null ? f(seg.trim) : undefined;
         const scene = data.storyboard.scenes.find((s) => s.avatar === seg.id);
+        // left from an earlier storyboard: no scene shows it
+        if (!scene && data.storyboard.scenes.length) return null;
         const layout = scene?.avatar_layout ?? data.kit.avatar.layout ?? 'full';
         return (
           <Sequence
             key={seg.id}
             name={`avatar ${seg.id}`}
             from={f(seg.start)}
-            durationInFrames={Math.max(1, f(seg.duration))}
+            durationInFrames={Math.max(1, f(seg.end) - f(seg.start))}
             premountFor={data.fps}
           >
             <AvatarClip segment={seg} layout={layout} trimBefore={trim} />

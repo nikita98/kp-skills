@@ -15,7 +15,8 @@ the service has several accounts of one platform). Log: publish/log.json; a file
 skipped without --again. Keys live in ~/.kp-video/keys.env (app.py --open --key NAME) and are never printed.
 
 Exit codes: 0 ok; 1 error; 2 something is not connected (the message says what to do); 3 the video does not fit;
-5 some platforms failed (the others are posted). KP_PUBLISH_BASE=<url> sends every API request to a test server.
+5 some platforms failed or
+gave no answer (status unknown: the post may be out, a second --go skips it). KP_PUBLISH_BASE=<url> sends every API request to a test server.
 Python 3.10+, stdlib only; ffprobe/ffmpeg are used for checks and faststart when present.
 """
 from __future__ import annotations
@@ -35,13 +36,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from guard import protect, require_unchanged  # noqa: E402  approved files are checked by the script itself
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from buffer_api import BufferClient, BufferUnknown  # noqa: E402
 from shared import load_keys  # noqa: E402
+from smmbox_api import SmmboxClient, SmmboxUnknown  # noqa: E402
 
 PLATFORMS = ["youtube", "instagram", "tiktok"]
 TITLES = {"youtube": "YouTube Shorts", "instagram": "Instagram Reels", "tiktok": "TikTok"}
 SERVICES = {"buffer": ("Buffer", "BUFFER_API_KEY", "https://publish.buffer.com"),
             "smmbox": ("SmmBox", "SMMBOX_API_KEY", "https://smmbox.com/groups/")}
 SHORTS_MAX_S = 180
+UNKNOWN = "ответ сервиса потерян, пост мог выйти: проверьте в сервисе и на площадке"
 
 
 class Fail(Exception):
@@ -165,10 +169,8 @@ def notes(platform: str, info: dict) -> list[str]:
 
 def text_of(platform: str, cfg: dict) -> str:
     if platform == "youtube":
-        return f"«{cfg.get('title', '')}» / {len(cfg.get('description', ''))} знаков описания, " \
-               f"доступ {cfg.get('privacy', 'public')}"
-    t = cfg.get("caption") or ""
-    return (t[:80] + "…" if len(t) > 80 else t).replace("\n", " ") or "(без подписи)"
+        return f"«{cfg.get('title', '')}», доступ {cfg.get('privacy', 'public')}\n{cfg.get('description') or '(без описания)'}"
+    return cfg.get("caption") or "(без подписи)"
 
 
 def post_text(platform: str, cfg: dict) -> str:
@@ -194,10 +196,8 @@ class Service:
         if not key(self.key_name):
             raise Fail(f"{self.title}: нет {self.key_name} — подключите: python scripts/app.py --open --key {self.key_name} (setup.md, «Публикация»)", 2)
         if name == "buffer":
-            from buffer_api import BufferClient
             self.client = BufferClient(key(self.key_name))
         else:
-            from smmbox_api import SmmboxClient
             self.client = SmmboxClient(key(self.key_name))
         self._uploads: dict = {}
 
@@ -210,7 +210,7 @@ class Service:
                 for g in self.client.groups()]
 
     def choose(self, accounts: list[dict], platform: str, cfg: dict) -> dict:
-        want = str(cfg.get("channel") or cfg.get("buffer_channel_id") or "")
+        want = str(cfg.get("channel") or "")
         rows = [a for a in accounts if a["platform"] == platform and (not want or a["id"] == want)]
         if not rows:
             raise Fail(f"{self.title}: нет аккаунта {TITLES[platform]}" + (f" с id {want}" if want else "")
@@ -230,7 +230,11 @@ class Service:
                        "для автопубликации — профессиональный аккаунт «Автор» (setup.md)")
         return out
 
-    def blocking(self, account: dict) -> list[str]:
+    def blocking(self, account: dict, cfg: dict) -> list[str]:
+        if self.name == "buffer" and account["platform"] == "tiktok" \
+                and cfg.get("privacy", "PUBLIC_TO_EVERYONE") != "PUBLIC_TO_EVERYONE":
+            return ["через Buffer TikTok выходит только для всех, закрытый доступ не передать: опубликовать для всех "
+                    "(уберите tiktok.privacy), через SmmBox или без TikTok — решает пользователь"]
         if self.name == "buffer" and account["platform"] == "instagram" and account.get("type") == "profile" \
                 and account["raw"].get("hasActiveMemberDevice") is False:
             return ["Buffer: для личного Instagram установите приложение Buffer на телефон и разрешите уведомления"]
@@ -315,7 +319,7 @@ def cmd_post(a) -> int:
     digest = sha256(src)
     log = read_log(folder)
     done = {e["platform"]: e for e in log if e.get("sha256") == digest and e.get("status") in
-            ("published", "scheduled", "sent", "processing")}
+            ("published", "scheduled", "sent", "processing", "unknown")}
     print(f"Ролик: {src.relative_to(folder)} — {info['size'] / 1048576:.1f} МБ"
           + (f", {info['duration']:.1f} с" if info.get("duration") else "")
           + (f", {info.get('width')}×{info.get('height')}" if info.get("width") else "") + f"; сервис: {svc.title}")
@@ -329,6 +333,9 @@ def cmd_post(a) -> int:
         cfg = post.get(p) or {}
         if p in done and not a.again:
             e = done[p]
+            if e["status"] == "unknown":
+                print(f"\n{TITLES[p]}: пропуск — {UNKNOWN}. Поста нет — повторить: --to {p} --again")
+                continue
             print(f"\n{TITLES[p]}: пропуск — уже {e.get('status')} {e.get('at', '')[:16]} {e.get('url', '')} (повторить: --again)")
             continue
         probs, acct = [], ""
@@ -338,12 +345,12 @@ def cmd_post(a) -> int:
             try:
                 chosen[p] = svc.choose(accounts, p, cfg)
                 acct = f"{chosen[p]['name']} — id {chosen[p]['id']}"
-                probs += svc.blocking(chosen[p])
+                probs += svc.blocking(chosen[p], cfg)
             except Fail as e:
                 probs.append(str(e))
         probs += fit(p, info, cfg)
         print(f"\n{TITLES[p]}: {'готово' if not probs else 'не готово'}" + (f" — {acct}" if acct else ""))
-        print(f"  текст: {text_of(p, cfg)}")
+        print("  текст: " + text_of(p, cfg).replace("\n", "\n    "))
         if p == "tiktok":
             print(f"  доступ: {cfg.get('privacy', 'PUBLIC_TO_EVERYONE')} (публично сразу, не в черновики)")
         for n in notes(p, info) + (svc.warnings(chosen[p]) if p in chosen else []):
@@ -364,18 +371,23 @@ def cmd_post(a) -> int:
         cfg = post.get(p) or {}
         print(f"\n{TITLES[p]}: публикую через {svc.title}…", flush=True)
         entry = {"platform": p, "file": str(src.relative_to(folder)), "sha256": digest, "at": now(), "via": svc.name}
+        entry["channel_id"] = chosen[p]["id"]
+        stage = "upload"
         try:
             asset = svc.upload(up, chosen[p])
+            stage = "create"
             entry.update(svc.create(chosen[p], asset, cfg, p))
-            entry["via"] = svc.name
-            entry["channel_id"] = chosen[p]["id"]
         except Exception as e:  # one platform must not stop the others
-            entry.update(status="failed", error=hide(str(e)))
+            # The post was sent but the answer was lost: it may be out already, so it is never sent again by itself.
+            lost = stage == "create" and isinstance(e, (BufferUnknown, SmmboxUnknown))
+            entry.update(status="unknown" if lost else "failed", error=hide(str(e)))
             failed += 1
         log.append(entry)
         write_log(folder, log)
         if entry["status"] == "failed":
             print(f"  НЕ ОПУБЛИКОВАНО: {entry['error']}")
+        elif entry["status"] == "unknown":
+            print(f"  НЕИЗВЕСТНО: {entry['error']}; {UNKNOWN} — {svc.connect_url}")
         else:
             print(f"  {entry['status']}: {entry.get('url') or entry.get('id')}"
                   + (f" — {entry['note']}" if entry.get("note") else ""))
@@ -392,6 +404,9 @@ def cmd_check(a) -> int:
     services: dict = {}
     for e in log:
         if e.get("status") == "failed" or e.get("via") not in SERVICES:
+            continue
+        if e.get("status") == "unknown":
+            print(f"{TITLES.get(e['platform'], e['platform']):16} unknown    {e.get('at', '')[:16]}  {UNKNOWN}")
             continue
         try:
             svc = services.setdefault(e["via"], Service(e["via"]))

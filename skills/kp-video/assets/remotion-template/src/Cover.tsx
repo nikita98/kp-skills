@@ -12,6 +12,7 @@
 import React from 'react';
 import {AbsoluteFill, Img} from 'remotion';
 import {VideoProvider, useVideo} from './lib/context';
+import {fitWords} from './lib/fit';
 import {useBrandFonts} from './lib/fonts';
 import {SAFE, SAFE_BOX, withAlpha} from './lib/kit';
 import {assetPath} from './lib/load';
@@ -23,7 +24,12 @@ import type {VideoProps} from './types';
 const HookText: React.FC<{text: string}> = ({text}) => {
   const {fonts, c} = useVideo();
   const parts = text.split(/(\*[^*]+\*)/g).filter(Boolean);
-  const size = Math.round(150 * Math.max(0.55, Math.min(1, 26 / Math.max(text.length, 1))));
+  const size = fitWords(text.replace(/\*/g, ''), {
+    family: fonts.display,
+    size: Math.round(150 * Math.max(0.55, Math.min(1, 26 / Math.max(text.length, 1)))),
+    room: SAFE_BOX.width - 8,
+    uppercase: true,
+  });
   return (
     <div
       style={{
@@ -65,7 +71,7 @@ const CoverLayout: React.FC<{showSafeZone: boolean}> = ({showSafeZone}) => {
         {spec.image ? (
           <Img src={file(assetPath(data, spec.image)!)} style={{width: '100%', height: '100%', objectFit: 'cover'}} />
         ) : seg ? (
-          <AvatarClip segment={seg} layout="full" trimBefore={f(at)} />
+          <AvatarClip segment={seg} layout="full" trimBefore={f((seg.trim ?? 0) + at)} />
         ) : null}
       </AbsoluteFill>
       {/* Darken the top for the hook */}

@@ -1,6 +1,7 @@
 // Shared helpers for the CLI scripts: ffmpeg/ffprobe/Remotion runners without a shell
 // (paths may contain spaces and non-latin characters).
 import {spawnSync} from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -65,7 +66,8 @@ export const remotion = (args, {gl = 'angle'} = {}) => {
   return gl;
 };
 
-// Mode of the last full render of every composition: patch.mjs draws its pieces in the same one, so no seam is visible.
+// The last full render of every composition: patch.mjs draws its pieces in the same mode, so no seam is visible,
+// and refuses to patch when the timeline is no longer the one of that render.
 const MODES = path.join(ROOT, '.render-modes.json');
 const readModes = () => {
   try {
@@ -74,10 +76,32 @@ const readModes = () => {
     return {};
   }
 };
-/** No record - the video was rendered before 4.16, without the GPU. */
-export const renderMode = (comp) => readModes()[comp] ?? 'default';
-export const saveRenderMode = (comp, gl) =>
-  fs.writeFileSync(MODES, JSON.stringify({...readModes(), [comp]: gl}, null, 1) + '\n');
+const compKey = (comp) => comp.replace(/_/g, '-');
+/** {gl, timeline} of the last full render; no record - unknown. */
+export const renderRecord = (comp) => readModes()[compKey(comp)] ?? {};
+export const saveRenderRecord = (comp, gl) =>
+  fs.writeFileSync(MODES, JSON.stringify({...readModes(), [compKey(comp)]: {gl, timeline: timelineHash(comp)}}, null, 1) + '\n');
+
+const readPublic = (...rel) => {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(ROOT, 'public', ...rel), 'utf8').replace(/^\uFEFF/, ''));
+  } catch {
+    return null;
+  }
+};
+export const registryEntry = (comp) =>
+  JSON.parse(fs.readFileSync(path.join(ROOT, 'videos.json'), 'utf8').replace(/^\uFEFF/, '')).find((v) => compKey(v.id) === compKey(comp));
+
+/** Everything that changes the whole video at once: scene times, words, captions, brand. A patch of one scene cannot carry it. */
+export const timelineHash = (comp) => {
+  const entry = registryEntry(comp);
+  if (!entry) return null;
+  const sb = readPublic(entry.id, 'storyboard', 'storyboard.json') ?? {};
+  const {synced_from, ...brand} = readPublic('_brand', 'brand.json') ?? {};
+  const all = [sb.fps, (sb.scenes ?? []).map((s) => [s.id, s.start, s.end]), readPublic(entry.id, 'audio', 'words.json')?.words,
+    readPublic(entry.id, 'audio', 'captions.json'), brand, entry.kit];
+  return crypto.createHash('sha256').update(JSON.stringify(all)).digest('hex').slice(0, 16);
+};
 
 /** Number of video frames (packets) in a file. */
 export const countFrames = (file) =>
@@ -92,7 +116,7 @@ export const parseArgs = (argv, flags = []) => {
     if (!m) positional.push(argv[k]);
     else if (m[2] !== undefined) opts[m[1]] = m[2];
     else if (flags.includes(m[1])) opts[m[1]] = true;
-    else opts[m[1]] = argv[++k];
+    else opts[m[1]] = opts[m[1]] === undefined ? argv[++k] : `${opts[m[1]]},${argv[++k]}`; // --scene a --scene b
   }
   return {opts, positional};
 };

@@ -10,14 +10,23 @@
 //             "volume_db": null}      video sound relative to the voice; null/absent - muted (the voice / music stays)
 import React from 'react';
 import {AbsoluteFill, Img, interpolate, spring, useCurrentFrame, useVideoConfig} from 'remotion';
-import {Video} from '@remotion/media';
+import {Audio, Video} from '@remotion/media';
 import {useVideo} from '../lib/context';
+import {fitWords} from '../lib/fit';
 import {assetPath} from '../lib/load';
 import {SAFE, SAFE_BOX} from '../lib/kit';
 import {relGain} from '../layers/Sound';
 import type {SceneProps} from './index';
 
 const isVideo = (rel: string) => /\.(mp4|mov|webm|m4v|mkv)$/i.test(rel);
+
+export const FootageSoundOnly: React.FC<SceneProps> = ({scene}) => {
+  const {data, f, file} = useVideo();
+  const m = scene.media ?? {};
+  const rel = assetPath(data, m.asset ?? m.file);
+  if (!rel || !isVideo(rel) || m.volume_db === undefined || m.volume_db === null) return null;
+  return <Audio src={file(rel)} trimBefore={f(m.trim ?? 0)} volume={relGain(data, rel, m.volume_db)} />;
+};
 
 export const Footage: React.FC<SceneProps> = ({scene}) => {
   const {data, fonts, c, f, file} = useVideo();
@@ -35,7 +44,7 @@ export const Footage: React.FC<SceneProps> = ({scene}) => {
   const volume = m.volume_db === undefined || m.volume_db === null ? 0 : relGain(data, rel, m.volume_db);
 
   const layer = (objectFit: 'cover' | 'contain', extra: React.CSSProperties, withSound: boolean) => {
-    const style: React.CSSProperties = {width: '100%', height: '100%', objectFit, objectPosition: pos, ...extra};
+    const style: React.CSSProperties = {width: '100%', height: '100%', objectPosition: pos, ...extra};
     return video ? (
       <Video
         src={file(rel)}
@@ -46,7 +55,7 @@ export const Footage: React.FC<SceneProps> = ({scene}) => {
         style={style}
       />
     ) : (
-      <Img src={file(rel)} style={style} />
+      <Img src={file(rel)} style={{...style, objectFit}} />
     );
   };
 
@@ -87,7 +96,7 @@ export const Footage: React.FC<SceneProps> = ({scene}) => {
               style={{
                 fontFamily: fonts.display,
                 fontWeight: 700,
-                fontSize: 68,
+                fontSize: fitWords(it.text, {family: fonts.display, size: 68, room: SAFE_BOX.width - 52}),
                 lineHeight: 1.12,
                 textAlign: 'center',
                 color: c('light'),

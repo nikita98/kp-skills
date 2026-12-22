@@ -9,7 +9,7 @@
   python guard.py list    <project>                                            all locks in topics/*/videos/*
   python guard.py approve <video_dir> --point C --file audio/voice.wav --file audio/words.json
                                                                                SHA-256 of approved files -> progress.json
-  python guard.py verify  <video_dir>                                          exit 4 if an approved file changed or is missing
+  python guard.py verify  <video_dir>                                          exit 6 if an approved file changed or is missing
   python guard.py reset   <video_dir> --point C --note "переозвучка по просьбе"   point back to pending, its hashes dropped
                                                                                (only when the user asked to redo it)
 
@@ -33,6 +33,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 LOCK = ".kp-lock.json"
+CHANGED = 6  # exit code of every script here for one thing only: an approved file changed or would be overwritten
 POINTS = ["A1", "A2", "B", "C", "D", "E", "F"]
 
 
@@ -212,11 +213,11 @@ def _stop(msg: str) -> None:
     except Exception:
         pass
     print(msg, file=sys.stderr)
-    sys.exit(4)
+    sys.exit(CHANGED)
 
 
 def require_unchanged(path: str | Path, what: str) -> None:
-    """Called by other scripts before credits, sync, render, check or publishing: exit 4 if an approved file changed."""
+    """Called by other scripts before credits, sync, render, check or publishing: exit 6 if an approved file changed."""
     d = find_video_dir(path)
     if d is None:
         return
@@ -226,7 +227,7 @@ def require_unchanged(path: str | Path, what: str) -> None:
 
 
 def protect(path: str | Path, targets: list[Path], what: str) -> None:
-    """Called by scripts that write files: exit 4 instead of overwriting a file of an approved point."""
+    """Called by scripts that write files: exit 6 instead of overwriting a file of an approved point."""
     d = find_video_dir(path)
     if d is None:
         return
@@ -276,16 +277,17 @@ def cmd_verify(a) -> int:
     bad, n = changed_files(video_dir(a.video))
     if bad:
         print("Утверждённые файлы изменились:\n  " + "\n  ".join(bad) + CHANGED_MSG)
-        return 4
+        return CHANGED
     print(f"ok: утверждённые файлы без изменений ({n})" if n else "Утверждённых файлов с контрольной суммой нет.")
     return 0
 
 
 def main() -> int:
-    try:
-        sys.stdout.reconfigure(encoding="utf-8")
-    except Exception:
-        pass
+    for s in (sys.stdout, sys.stderr):
+        try:
+            s.reconfigure(encoding="utf-8")
+        except Exception:
+            pass
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name in ("take", "check", "release"):

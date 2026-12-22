@@ -9,20 +9,13 @@ import {AbsoluteFill, useCurrentFrame} from 'remotion';
 import {createTikTokStyleCaptions} from '@remotion/captions';
 import type {Caption} from '@remotion/captions';
 import {useVideo} from '../lib/context';
+import {fitWords} from '../lib/fit';
 import {SAFE, SAFE_BOX, HEIGHT, withAlpha} from '../lib/kit';
 import {endsSentence, glueNumbers, lineText} from '../lib/numbers';
 import {layoutBox} from './Avatar';
 
-let ctx2d: CanvasRenderingContext2D | null = null;
-const measure = (text: string, font: string): number => {
-  ctx2d = ctx2d ?? document.createElement('canvas').getContext('2d');
-  if (!ctx2d) return 0;
-  ctx2d.font = font;
-  return ctx2d.measureText(text).width;
-};
-
 export const CaptionsLayer: React.FC = () => {
-  const {data, fonts, c} = useVideo();
+  const {data, fonts, c, f} = useVideo();
   const frame = useCurrentFrame(); // relative to voice.wav
   const k = data.kit.captions;
 
@@ -41,10 +34,9 @@ export const CaptionsLayer: React.FC = () => {
 
   if (k.enabled === false) return null;
   const t = (frame / data.fps) * 1000;
-  const sec = t / 1000;
-  const hidden = data.storyboard.scenes.some((s) => s.captions === false && sec >= s.start && sec < s.end);
-  if (hidden) return null;
-  const scene = data.storyboard.scenes.find((s) => sec >= s.start && sec < s.end);
+  // On the same frames as the scenes themselves: no caption frame of the neighbour at a cut.
+  const scene = data.storyboard.scenes.find((s) => frame >= f(s.start) && frame < f(s.end));
+  if (scene?.captions === false) return null;
   const layout = scene?.avatar_layout ?? data.kit.avatar.layout ?? 'full';
   const mode = k.bottom_layout ?? 'seam';
   // Vertical place: default - above the bottom of the safe zone; "bottom" layout - at the window's top edge.
@@ -69,17 +61,10 @@ export const CaptionsLayer: React.FC = () => {
   const chars = page.text.length;
   const base = k.size ?? 84;
   let size = Math.round(base * Math.max(0.6, Math.min(1, 22 / Math.max(chars, 1))));
-  // A word is never broken: shrink until the longest word fits the safe width in the brand font
-  // (wide fonts, own font files). Fonts are loaded before render, so measureText sees them.
   // The words of a number joined by a non-breaking space count as one word.
   const texts = lineText(page.tokens);
-  const longest = texts
-    .join('')
-    .split(/[ \n]+/)
-    .reduce((a, b) => (b.length > a.length ? b : a), '');
-  const w = measure(k.uppercase ? longest.toUpperCase() : longest, `${k.weight ?? 700} ${size}px ${fonts[k.font ?? 'display']}`);
   const room = SAFE_BOX.width - 2 * (k.stroke_px ?? 10) - (scene?.captions_plate ? 52 : 0);
-  if (w > room) size = Math.floor((size * room) / w);
+  size = fitWords(texts.join(''), {family: fonts[k.font ?? 'display'], weight: k.weight ?? 700, size, room, uppercase: k.uppercase});
 
   return (
     <AbsoluteFill style={{pointerEvents: 'none'}}>

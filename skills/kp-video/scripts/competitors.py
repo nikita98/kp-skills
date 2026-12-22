@@ -38,6 +38,7 @@ import subprocess
 import datetime as dt
 import glob
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -82,8 +83,8 @@ def http_get(url, headers, timeout=90):
             pass
         # the URL is never printed: it can carry request data, headers carry the keys
         sys.exit("HTTP %s from %s: %s" % (e.code, urllib.parse.urlparse(url).path, body))
-    except urllib.error.URLError as e:
-        sys.exit("Network error for %s: %s" % (urllib.parse.urlparse(url).path, e.reason))
+    except (OSError, ValueError, http.client.HTTPException) as e:  # no network, a broken answer, HTML instead of JSON
+        sys.exit("Network error for %s: %s" % (urllib.parse.urlparse(url).path, getattr(e, "reason", None) or e))
 
 
 CACHE_HOURS = 72.0  # --cache-hours
@@ -96,7 +97,7 @@ def cache_dir():
                         "cache", "scrapecreators")
 
 
-def sc(path, **params):
+def sc(path, fresh=False, **params):
     global CACHE_HITS
     params = {k: v for k, v in params.items() if v not in (None, "")}
     from shared import scrapecreators_base  # a key from the course bot goes through the course server
@@ -108,7 +109,7 @@ def sc(path, **params):
     use_cache = CACHE_HOURS > 0 and "credit-balance" not in path
     # the key travels in a header, never in the URL, so the cache file name carries no secret
     cfile = os.path.join(cache_dir(), hashlib.sha256(url.encode("utf-8")).hexdigest()[:32] + ".json")
-    if use_cache and not REFRESH and os.path.isfile(cfile) and \
+    if use_cache and not REFRESH and not fresh and os.path.isfile(cfile) and \
             time.time() - os.path.getmtime(cfile) < CACHE_HOURS * 3600:
         try:
             with open(cfile, encoding="utf-8") as f:
@@ -145,8 +146,8 @@ def iso_date(s):
 
 
 def clean_handle(h):
-    h = h.strip()
-    m = re.search(r"(?:tiktok|instagram|youtube)\.com/(?:@|channel/)?([^/?#]+)", h)
+    h = urllib.parse.unquote(h.strip())
+    m = re.search(r"(?:tiktok|instagram|youtube)\.com/(?:@|channel/|c/|user/)?([^/?#]+)", h)
     if m:
         h = m.group(1)
     return h.lstrip("@")
@@ -267,7 +268,7 @@ def search_videos(a):
     vids = []
     if a.platform == "instagram":
         d = sc("/v2/instagram/reels/search", query=a.query)
-        for r in d.get("reels", []):
+        for r in d.get("reels") or []:
             if r.get("video_url") and ig_id(r.get("url")):
                 IG_LINKS[ig_id(r["url"])] = r["video_url"]
             o = r.get("owner") or {}
@@ -277,7 +278,7 @@ def search_videos(a):
                          "title": (r.get("caption") or "")[:200]})
     elif a.platform == "tiktok":
         d = sc("/v1/tiktok/search/keyword", query=a.query, sort_by=a.sort, trim="true")
-        for v in d.get("search_item_list", []):
+        for v in d.get("search_item_list") or []:
             au = v.get("author") or {}
             st = v.get("statistics") or {}
             vids.append({"platform": "tiktok", "account": au.get("unique_id"),
@@ -285,13 +286,13 @@ def search_videos(a):
                          "url": "https://www.tiktok.com/@%s/video/%s" % (au.get("unique_id"), v.get("aweme_id")),
                          "date": iso_from_unix(v.get("create_time")), "views": st.get("play_count"),
                          "likes": st.get("digg_count"),
-                         "duration_s": (v.get("video") or {}).get("duration", 0) / 1000.0 or None,
+                         "duration_s": ((v.get("video") or {}).get("duration") or 0) / 1000.0 or None,
                          "lang": v.get("desc_language"), "title": (v.get("desc") or "")[:200]})
     elif a.platform == "youtube":
         # sortBy=popular together with type=shorts returns nothing:
         # take relevance and sort by views here.
         d = sc("/v1/youtube/search", query=a.query, type="shorts")
-        for s_ in d.get("shorts", []):
+        for s_ in d.get("shorts") or []:
             vids.append({"platform": "youtube", "account": None, "url": s_.get("url"), "date": None,
                          "views": s_.get("viewCountInt"), "title": (s_.get("title") or "")[:200]})
         if a.sort_yt == "viewCount":
@@ -308,7 +309,7 @@ def fetch_account(platform, handle, pages):
         for _ in range(pages):
             # no trim: the full answer costs the same 1 credit and has the direct file links
             d = sc("/v1/instagram/user/reels", handle=handle, max_id=cursor)
-            for r in d.get("items", []):
+            for r in d.get("items") or []:
                 r = r.get("media") or r
                 files = [f for f in r.get("video_versions") or [] if f.get("url")]
                 if files and ig_id(r.get("url")):
@@ -323,7 +324,7 @@ def fetch_account(platform, handle, pages):
         cursor = None
         for _ in range(pages):
             d = sc("/v3/tiktok/profile/videos", handle=handle, trim="true", max_cursor=cursor)
-            for v in d.get("aweme_list", []):
+            for v in d.get("aweme_list") or []:
                 st = v.get("statistics") or {}
                 vids.append({"url": "https://www.tiktok.com/@%s/video/%s" % (handle, v.get("aweme_id")),
                              "date": iso_from_unix(v.get("create_time")), "views": st.get("play_count"),
@@ -334,9 +335,9 @@ def fetch_account(platform, handle, pages):
     elif platform == "youtube":
         token = None
         for _ in range(pages):
-            key = "channelId" if handle.startswith("UC") else "handle"
+            key = "channelId" if re.fullmatch(r"UC[\w-]{22}", handle) else "handle"
             d = sc("/v1/youtube/channel/shorts", **{key: handle, "continuationToken": token})
-            for s_ in d.get("shorts", []):
+            for s_ in d.get("shorts") or []:
                 vids.append({"url": s_.get("url"), "date": iso_date(s_.get("publishDate")),
                              "views": s_.get("viewCountInt"), "likes": s_.get("likeCountInt"),
                              "title": (s_.get("title") or "")[:200]})
@@ -360,10 +361,15 @@ def analyse(vids, factor):
 
 
 def account_videos(a):
-    accounts = []
+    accounts, errors = [], []
     for h in a.handle:
         h = clean_handle(h)
-        vids = fetch_account(a.platform, h, a.pages)
+        try:
+            vids = fetch_account(a.platform, h, a.pages)
+        except SystemExit as e:  # one refused account must not lose the paid answers of the others
+            errors.append({"platform": a.platform, "handle": h, "error": str(e)})
+            print("note: %s %s: %s" % (a.platform, h, e), file=sys.stderr)
+            continue
         if not vids:
             print("note: %s %s: no videos (no such account, or no Shorts/Reels) - check the handle" % (a.platform, h),
                   file=sys.stderr)
@@ -372,7 +378,9 @@ def account_videos(a):
                          "median_views": med, "factor": a.factor,
                          "outliers": sum(1 for v in vids if v["outlier"]),
                          "videos": sorted(vids, key=lambda v: -(v.get("views") or 0))})
-    emit({"fetched_at": dt.date.today().isoformat(), "accounts": accounts}, a.out)
+    if not accounts:
+        sys.exit("No account answered: " + "; ".join("%s - %s" % (e["handle"], e["error"]) for e in errors))
+    emit({"fetched_at": dt.date.today().isoformat(), "accounts": accounts, **({"errors": errors} if errors else {})}, a.out)
 
 
 # ---------------------------------------------------------------- download
@@ -394,12 +402,15 @@ def save_file(link, dest):
                 if not block:
                     break
                 f.write(block)
+            size = int(r.headers.get("Content-Length") or 0)
+        if size and os.path.getsize(part) != size:
+            return "the connection was cut: %d of %d bytes" % (os.path.getsize(part), size)
         with open(part, "rb") as f:
             if f.read(12)[4:8] != b"ftyp":
                 return "the answer is not a video"
         os.replace(part, dest)
         return None
-    except (OSError, ValueError) as e:  # URLError, HTTPError and timeouts are OSError
+    except (OSError, ValueError, http.client.HTTPException) as e:  # URLError, HTTPError and timeouts are OSError
         return "HTTP %s" % e.code if isinstance(e, urllib.error.HTTPError) else str(e)
     finally:
         if os.path.exists(part):
@@ -412,12 +423,20 @@ def download_instagram(url, vid, dest, links):
         return None, 0
     if not os.environ.get("SCRAPECREATORS_API_KEY"):
         return "no live direct link, a new one needs SCRAPECREATORS_API_KEY (1 credit)", 0
-    try:
-        d = sc("/v1/instagram/post", url="https://www.instagram.com/reel/%s/" % vid)
-    except SystemExit as e:  # one refused reel must not stop the others
-        return str(e), 0
-    link = (((d.get("data") or {}).get("xdt_shortcode_media")) or {}).get("video_url")
-    return (save_file(link, dest) if link else "no video in this post"), 1
+    page, spent = "https://www.instagram.com/reel/%s/" % vid, 0
+    for fresh in (False, True):  # a cached answer may hold a link that has expired since: then ask again
+        hits = CACHE_HITS
+        try:
+            d = sc("/v1/instagram/post", fresh=fresh, url=page)
+        except SystemExit as e:  # one refused reel must not stop the others
+            return str(e), spent
+        cached = CACHE_HITS > hits
+        spent += 0 if cached else 1
+        link = (((d.get("data") or {}).get("xdt_shortcode_media")) or {}).get("video_url")
+        error = save_file(link, dest) if link else "no video in this post"
+        if error is None or not cached:
+            return error, spent
+    return error, spent
 
 
 DL_LIMIT_S = 300  # a video that takes longer is skipped; the next run continues from the same place

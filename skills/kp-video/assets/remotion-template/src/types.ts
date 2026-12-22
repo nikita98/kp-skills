@@ -221,12 +221,13 @@ export type Brand = {
   font_files?: Partial<Record<FontRole, string>>;
   logo?: string | null;
   kit?: Kit;
+  synced_from?: string; // written by sync: which brand.json is in public/_brand
 };
 
 // ---------- registry and props ----------
 
 export type RegistryEntry = {
-  id: string; // <topic>_<video folder>, e.g. "neuro-content_2026-12-01_skolko-stoit-rolik" (old layout: folder name)
+  id: string; // <topic>_<video folder>, e.g. "neuro-content_2026-12-01_skolko-stoit-rolik"
   topic?: string; // topic folder; studio groups compositions by it
   kit?: Kit; // per-video overrides of brand.kit
 };
@@ -238,6 +239,7 @@ export type Meta = {
   lufs?: Record<string, number>;
   clips?: Record<string, {width: number; height: number; duration?: number; alpha?: boolean}>;
   tracks?: string[]; // scenes with mask/<id>.json
+  brand?: string; // brand.json this video was synced with
 };
 
 export type VideoData = {

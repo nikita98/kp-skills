@@ -208,10 +208,11 @@ def fmt(t: float) -> str:
 
 
 def main() -> None:
-    try:
-        sys.stdout.reconfigure(encoding="utf-8")
-    except Exception:
-        pass
+    for s in (sys.stdout, sys.stderr):
+        try:
+            s.reconfigure(encoding="utf-8")
+        except Exception:
+            pass
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--video", required=True, type=Path, help="ролик-образец")
     ap.add_argument("--out", required=True, type=Path, help="папка для rhythm.json, rhythm.md, frames/")

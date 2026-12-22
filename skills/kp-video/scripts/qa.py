@@ -102,7 +102,7 @@ def contact_sheet(path: Path, dst: Path, duration: float, every: float = 1.0) ->
     label = (f"drawtext=fontfile='{ff}':text='%{{pts\\:hms}}':x=4:y=4:fontsize=14:fontcolor=white:"
              f"box=1:boxcolor=black@0.6," if ff else "")
     r = run([tool("ffmpeg"), "-v", "error", "-y", "-i", str(path), "-vf",
-             f"fps=1/{every},scale=180:-1,{label}tile={cols}x{rows}", "-frames:v", "1", str(dst)])
+             f"fps=1/{every}:round=up,scale=180:-1,{label}tile={cols}x{rows}", "-frames:v", "1", str(dst)])
     return r.stderr.strip()
 
 
@@ -116,14 +116,15 @@ def safe_zone_sheet(path: Path, dst: Path, duration: float, w: int, h: int, ever
     n = max(1, math.ceil(duration / every))
     cols = 6
     run([tool("ffmpeg"), "-v", "error", "-y", "-i", str(path), "-vf",
-         f"fps=1/{every},{box},scale=240:-1,tile={cols}x{math.ceil(n / cols)}", "-frames:v", "1", str(dst)])
+         f"fps=1/{every}:round=up,{box},scale=240:-1,tile={cols}x{math.ceil(n / cols)}", "-frames:v", "1", str(dst)])
 
 
 def main() -> None:
-    try:
-        sys.stdout.reconfigure(encoding="utf-8")
-    except Exception:
-        pass
+    for s in (sys.stdout, sys.stderr):
+        try:
+            s.reconfigure(encoding="utf-8")
+        except Exception:
+            pass
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--video", required=True, type=Path)
     ap.add_argument("--out", required=True, type=Path)
@@ -142,7 +143,8 @@ def main() -> None:
     au = next((s for s in info["streams"] if s["codec_type"] == "audio"), {})
     num, den = (v.get("r_frame_rate") or "0/1").split("/")
     fps = float(num) / float(den or 1)
-    add("duration", 5 <= dur <= 90, round(dur, 2), "Reels, Shorts, TikTok: проверить лимит площадки, если дольше 90 с")
+    add("duration", 5 <= dur <= 180, round(dur, 2), "Reels, Shorts, TikTok: от 5 с до 3 мин")
+    add("length", dur <= 90, round(dur, 2), "дольше 90 с: так просил пользователь — оставь, иначе сократи")
     add("resolution", (v.get("width"), v.get("height")) == (1080, 1920), f"{v.get('width')}x{v.get('height')}", "рендер 1080x1920")
     add("fps", abs(fps - a.fps) < 0.01, round(fps, 3), f"рендер {a.fps:g} fps")
     add("video_codec", v.get("codec_name") == "h264" and v.get("pix_fmt") == "yuv420p",

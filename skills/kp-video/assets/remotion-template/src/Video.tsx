@@ -14,6 +14,7 @@ import {AuthorTag} from './kit/AuthorTag';
 import {BrandCard} from './kit/BrandCard';
 import {BrandTransition} from './kit/BrandTransition';
 import {resolveScene} from './scenes';
+import {Footage, FootageSoundOnly} from './scenes/Footage';
 import type {VideoProps} from './types';
 
 const ScenesLayer: React.FC<{part: 'Back' | 'Front'}> = ({part}) => {
@@ -35,6 +36,22 @@ const ScenesLayer: React.FC<{part: 'Back' | 'Front'}> = ({part}) => {
           </Sequence>
         );
       })}
+    </>
+  );
+};
+
+// remix.mjs: the scenes are not mounted, the footage with its own sound (media.volume_db) is still heard.
+const FootageSound: React.FC = () => {
+  const {data, f} = useVideo();
+  return (
+    <>
+      {data.storyboard.scenes
+        .filter((s) => resolveScene(data.videoId, s).Back === Footage)
+        .map((s) => (
+          <Sequence key={s.id} name={`footage ${s.id}`} from={f(s.start)} durationInFrames={Math.max(1, f(s.end) - f(s.start))}>
+            <FootageSoundOnly scene={s} />
+          </Sequence>
+        ))}
     </>
   );
 };
@@ -65,7 +82,9 @@ const Timeline: React.FC<{showSafeZone: boolean; audioOnly: boolean}> = ({showSa
   return (
     <AbsoluteFill style={{background: c('bg')}}>
       <Sequence name="voice" from={data.introFrames} durationInFrames={voiceFrames}>
-        {audioOnly ? null : (
+        {audioOnly ? (
+          <FootageSound />
+        ) : (
           <>
             <ScenesLayer part="Back" />
             <PersonWithEffects />

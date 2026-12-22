@@ -30,7 +30,7 @@
       audio/                  voice.wav, words.json, captions.json, probe*.*, tts_*.*, old/<время>/ — прежние озвучки;
                               своя запись после clean_voice.py: voice.wav — обработанный голос, voice_raw.wav — как записано,
                               voice_before.wav — без обработки на той же громкости, voice_clean.json — настройки
-      avatar/                 segments.json, vN.wav, vN.webm|mp4
+      avatar/                 segments.json, <сцена>.wav, <сцена>.webm|mp4; old/ — прежние клипы
       storyboard/             storyboard.md, storyboard.json
       assets/                 материалы, assets.json; sources/ — оригиналы роликов, в рендер не идут
       mask/                   человек без фона и лицо для слов и картинок за ним (mask.py)
@@ -52,7 +52,7 @@
                  "C": {"status": "pending"}, "D": {"status": "pending"}, "E": {"status": "pending"}},
  "log": [{"at": "2026-12-01T14:05", "stage": "script", "note": "v2: правки 1–3"}]}
 ```
-Этапы: research → visual → ideas → script → voice → avatar → storyboard → test → final → done. Статус точки: `pending`, `approved`, `skipped`. `files` — контрольные суммы утверждённого, их сверяют скрипты. `scenario` — свой сценарий при `mode: custom`.
+Этапы: research → visual → ideas → script → voice → storyboard → avatar → test → final → done. Нет сцен с человеком — `avatar` пропускается сам. Статус точки: `pending`, `approved`, `skipped`. `files` — контрольные суммы утверждённого, их сверяют скрипты. `scenario` — свой сценарий при `mode: custom`.
 
 ## audio/words.json
 ```json
@@ -62,15 +62,18 @@
 ```
 `text` — слово исходного текста с пунктуацией. `captions.json` — те же слова в формате `Caption` из `@remotion/captions`. Озвучка без HeyGen (`transcribe.py voice`): `"tts": "recognized:faster-whisper <модель>"`, `voice_id`, `speed`, `expressiveness_boost` — `null`; слова сценария, которых распознавание не услышало, — с `"interpolated": true`. Рядом `audio/words_check.json`: `matched_share` (доля слов сценария, найденных в речи), `not_heard`, `heard_differently` («слово сценария → как услышано (время)»), `not_in_script`, `interpolated`.
 
-Расшифровка ролика (`transcribe.py files`): рядом с роликом `<имя>.transcript.json` (`source`, `language`, `duration`, `model`, `segments[]` с `start`, `end`, `text`, `words[]` — `text`, `start`, `end`, `p`), `<имя>.srt`, `<имя>.txt`.
+Расшифровка ролика (`transcribe.py files`): рядом с роликом `<имя>.transcript.json` (`source`, `language`, `duration`, `model`, `segments[]` с `start`, `end`, `text`, `words[]` — `text`, `start`, `end`, `p`), `<имя>.transcript.srt`, `<имя>.transcript.txt`.
+
+Нарезка записи (`tidy.py`): `read` пишет `<имя>.speech.json` — слова, паузы и звуки с номерами; `<имя>.cuts.json` пишешь ты (`modes/self.md`); `cut` пишет `<имя>_tidy.<расширение>`.
 
 ## avatar/segments.json
 ```json
-[{"id": "v1", "start": 0.0, "end": 3.67, "duration": 3.67, "audio": "avatar/v1.wav", "text": "…",
-  "clip": "avatar/v1.webm", "clip_duration": 3.68, "service": "heygen", "job": "<video_id>",
+[{"id": "s01", "start": 0.0, "end": 3.67, "duration": 3.67, "audio": "avatar/s01.wav", "text": "…",
+  "clip": "avatar/s01.webm", "clip_duration": 3.68, "service": "heygen", "job": "<video_id>",
   "look": null, "motion_prompt": null, "engine": null}]
 ```
-Своя запись (`selfrec.py segments`): `{"id": "s01", "start": 0.0, "end": 3.2, "duration": 3.2, "clip": "self/take_v1.mp4", "trim": 0.0, "text": "…", "service": "self"}` — один файл записи на все отрезки, `trim` — откуда в записи начинается отрезок (равен `start`: звук ролика — звук этой записи). `id` отрезка = `id` сцены.
+Своя запись (`selfrec.py segments`): `{"id": "s01", "start": 0.0, "end": 3.2, "duration": 3.2, "clip": "self/take_v1.mp4", "trim": 0.0, "text": "…", "service": "self"}` — один файл записи на все отрезки, `trim` — откуда в записи начинается отрезок (равен `start`: звук ролика — звук этой записи). 
+`id` отрезка = `id` сцены, пути — от папки ролика.
 
 `look`, `motion_prompt`, `engine` перекрывают общие `--look`, `--motion-prompt`, `--engine` команды `heygen.py upload-list`; `null` — взять общий. `asset_id` — загруженное аудио отрезка (`heygen.py upload`), `job` — `video_id` из `create_video_from_avatar`.
 
@@ -103,4 +106,4 @@
 [{"platform": "youtube", "file": "out/final_v2.mp4", "sha256": "…", "at": "2026-12-06T14:05:11+03:00",
   "via": "buffer", "channel_id": "yt1", "status": "published", "id": "post123", "url": "https://youtube.com/shorts/VID123"}]
 ```
-`via` — `buffer` | `smmbox`; `channel_id` — аккаунт. `status`: `processing` (сервис принял пост) | `published` (вышел, после `check`) | `sent` (личный Instagram в Buffer: напоминание отправлено, ждёт пользователя) | `failed` (с `error`). Файл с тем же `sha256` на ту же площадку повторно не публикуется без `--again`.
+`via` — `buffer` | `smmbox`; `channel_id` — аккаунт. `status`: `processing` (сервис принял пост) | `published` (вышел, после `check`) | `sent` (личный Instagram в Buffer: напоминание отправлено, ждёт пользователя) | `failed` (с `error`) | `unknown` (связь оборвалась, вышел ли пост — неизвестно). Файл с тем же `sha256` на ту же площадку, в том числе со статусом `unknown`, повторно не публикуется без `--again`.

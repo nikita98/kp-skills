@@ -11,13 +11,18 @@ project files. No API key, no requests to api.heygen.com.
       the saved create_speech result (with word timings) -> voice.wav, words.json, captions.json;
       the previous voice-over moves to audio/old/<time>/
   python heygen.py probe-save --response audio/probe_1.json --n 1 --speed 1.0 --expressiveness 1.0 --out audio
-  python heygen.py segments --words audio/words.json --audio audio/voice.wav --ranges 0-3.4,21-24.5,40-end --out avatar
-  python heygen.py upload-list --segments avatar/segments.json [--look <id>] [--only v1,v3] [--allow-long]
+  python heygen.py segments --folder .
+      after the storyboard: one segment per scene with shot "avatar" or "overlay" -> avatar/segments.json and
+      avatar/<scene>.wav. A scene cut inside a word moves to the nearest pause (storyboard.json is corrected); the scene
+      and its clip always have the same bounds. Clips already downloaded for unchanged scenes are kept.
+  python heygen.py upload-list --segments avatar/segments.json [--look <id>] [--only s01,s05] [--allow-long]
       files for create_asset_upload_batch (filename, content_type, size_bytes) and the plan of every clip
   python heygen.py upload --batch avatar/upload_batch.json --segments avatar/segments.json
       PUT every file to its presigned upload_url from the saved create_asset_upload_batch result
-  python heygen.py clip --segments avatar/segments.json --id v1 --url <video_url> [--job <video_id>]
+  python heygen.py clip --segments avatar/segments.json --id s01 --url <video_url> [--job <video_id>]
       download a finished clip from get_video, write its duration into segments.json
+
+Run the commands from the video folder: paths in segments.json are written from it.
 
 Per-segment overrides in segments.json: "look", "motion_prompt", "engine".
 Voice: the whole script in one create_speech call. Avatar video: ONLY the segments where the talking head is on
@@ -267,6 +272,11 @@ def words_from_chars(display: str, tts: str, mp: list[int], chars: list[dict]) -
             if tag == "equal":
                 for k in range(a1 - a0):
                     tts_time[a0 + k] = flat[b0 + k][1:]
+    return words_from_times(display, mp, tts_time)
+
+
+def words_from_times(display: str, mp: list[int], tts_time: dict[int, tuple[float, float]]) -> list[dict]:
+    """Display words from the times of TTS characters (index in the TTS text -> start, end)."""
     disp_time: dict[int, list[float]] = {}
     for ti, (st, en) in tts_time.items():
         di = mp[ti]
@@ -448,44 +458,72 @@ def cmd_probe_save(a) -> None:
 
 # ---------- avatar ----------
 
-def snap(t: float, words: list[dict], min_gap: float) -> float:
-    """Nearest pause midpoint to t (pause >= min_gap); returns t if none within 1.5 s."""
-    best, dist = t, 1.5
-    for w0, w1 in zip(words, words[1:]):
-        gap = w1["start"] - w0["end"]
-        if gap >= min_gap:
-            mid = (w0["end"] + w1["start"]) / 2
-            if abs(mid - t) < dist:
-                best, dist = mid, abs(mid - t)
-    return round(best, 3)
+def quiet_cut(t: float, words: list[dict], total: float) -> float | None:
+    """t if no word sounds there, else the middle of the nearest pause between words within 0.6 s."""
+    if t <= 0.02 or t >= total - 0.02 or not any(w["start"] + 0.02 < t < w["end"] - 0.02 for w in words):
+        return t
+    mids = [(w0["end"] + w1["start"]) / 2 for w0, w1 in zip(words, words[1:])]
+    best = min(mids, key=lambda m: abs(m - t), default=None)
+    return round(best, 3) if best is not None and abs(best - t) <= 0.6 else None
 
 
 def cmd_segments(a) -> None:
-    words = read_json(Path(a.words))["words"]
-    total = media_duration(Path(a.audio))
-    out = Path(a.out)
+    folder = Path(a.folder)
+    require_unchanged(folder, "отрезки аватара")
+    voice, sb_path = folder / "audio" / "voice.wav", folder / "storyboard" / "storyboard.json"
+    if not sb_path.is_file() or not voice.is_file():
+        die("нужны storyboard/storyboard.json и audio/voice.wav: отрезки аватара — после раскадровки")
+    words = read_json(folder / "audio" / "words.json")["words"]
+    sb, total = read_json(sb_path), media_duration(voice)
+    scenes = sb.get("scenes", [])
+    person = [s for s in scenes if s.get("shot") in ("avatar", "overlay")]
+    if not person:
+        die('в раскадровке нет сцен с shot "avatar" или "overlay" — клипы аватара не нужны')
+    out = folder / "avatar" / "segments.json"
+    old = read_json(out) if out.is_file() else []
+    if any(x.get("service") != "heygen" for x in old):
+        die(f"{out} — отрезки своей записи; своя запись и аватар HeyGen в одном ролике не смешиваются")
+    before = json.dumps(sb, ensure_ascii=False)
+    for t in sorted({float(s[k]) for s in person for k in ("start", "end")}):
+        new = quiet_cut(min(t, total), words, total)
+        if new is None:
+            die(f"граница сцены {t:.2f} с внутри слова, паузы рядом нет — передвинь её в раскадровке")
+        if new != t:
+            print(f"Граница сцен {t:.3f} → {new:.3f} с")
+            for s in scenes:
+                for k in ("start", "end"):
+                    if abs(float(s[k]) - t) < 0.02:
+                        s[k] = new
+    out.parent.mkdir(exist_ok=True)
     segs = []
-    for n, rng in enumerate(a.ranges.split(","), 1):
-        s, e = rng.split("-")
-        st = 0.0 if float(s) <= 0 else snap(float(s), words, a.min_gap)
-        en = total if e == "end" else snap(float(e), words, a.min_gap)
-        wav = out / f"v{n}.wav"
-        out.mkdir(parents=True, exist_ok=True)
+    for s in person:
+        sid, st, en = str(s["id"]), float(s["start"]), float(s["end"])
+        s["avatar"] = sid
+        if s["shot"] == "overlay" and not s.get("avatar_layout"):
+            s["avatar_layout"] = "background"
+        same = next((x for x in old if x["id"] == sid and abs(x["start"] - st) < 0.002 and abs(x["end"] - en) < 0.002), None)
+        if same:
+            segs.append(same)
+            continue
+        wav = out.parent / f"{sid}.wav"
         # Sample-accurate cut, no tempo change.
-        subprocess.run([tool("ffmpeg"), "-v", "error", "-y", "-i", str(a.audio), "-af",
+        subprocess.run([tool("ffmpeg"), "-v", "error", "-y", "-i", str(voice), "-af",
                         f"atrim=start={st}:end={en},asetpts=PTS-STARTPTS", "-c:a", "pcm_s16le", str(wav)], check=True)
-        text = " ".join(w["text"] for w in words if w["start"] >= st - 0.01 and w["end"] <= en + 0.01)
-        segs.append({"id": f"v{n}", "start": st, "end": en, "duration": round(en - st, 3),
-                     "audio": str(wav.as_posix()), "text": text, "clip": None, "service": "heygen", "job": None,
+        text = " ".join(w["text"] for w in words if w["start"] >= st - 0.05 and w["end"] <= en + 0.05)
+        segs.append({"id": sid, "start": st, "end": en, "duration": round(en - st, 3), "audio": f"avatar/{sid}.wav",
+                     "text": text, "clip": None, "service": "heygen", "job": None,
                      "asset_id": None, "look": None, "motion_prompt": None, "engine": None})
-        print(f"v{n}: {st:.3f}–{en:.3f} ({en - st:.2f} с)  {text}")
-    write_json(out / "segments.json", segs)
-    print(f"Итого аватар: {sum(x['duration'] for x in segs):.1f} с из {total:.1f} с ({100 * sum(x['duration'] for x in segs) / total:.0f}%).")
+    write_json(out, segs)
+    if json.dumps(sb, ensure_ascii=False) != before:
+        write_json(sb_path, sb)
+    for x in segs:
+        print(f"{x['id']}: {x['start']:.3f}–{x['end']:.3f} ({x['duration']:.2f} с)  {x['text']}" + ("  — клип уже есть" if x.get("clip") else ""))
+    on = sum(x["duration"] for x in segs)
+    print(f"Итого аватар: {on:.1f} с из {total:.1f} с ({100 * on / total:.0f}%).")
 
 
 def seg_audio(seg_path: Path, s: dict) -> Path:
-    wav = Path(s["audio"])
-    return wav if wav.exists() else seg_path.parent / Path(s["audio"]).name
+    return seg_path.parent / Path(s["audio"]).name
 
 
 def cmd_upload_list(a) -> None:
@@ -501,7 +539,7 @@ def cmd_upload_list(a) -> None:
         # Avatar video only where the talking head is on screen; montage parts are not generated (credits).
         die(f"отрезки аватара — {total:.1f} с из {vdur:.1f} с озвучки ({100 * total / vdur:.0f}%). Видео аватара "
             "генерируется только на участки с говорящей головой (около 30%), на монтажные участки — нет. Сократи "
-            "--ranges в heygen.py segments; нужен аватар на большую часть ролика по просьбе пользователя — --allow-long.")
+            "сцены с аватаром в раскадровке и собери отрезки заново; нужен аватар на большую часть ролика по просьбе пользователя — --allow-long.")
     files, plan = [], []
     for s in todo:
         look = s.get("look") or a.look
@@ -578,8 +616,12 @@ def cmd_clip(a) -> None:
         die(f"в {seg_path} нет отрезка {a.id}")
     ext = a.ext or ("webm" if ".webm" in a.url.split("?")[0] else "mp4")
     clip = seg_path.parent / f"{a.id}.{ext}"
+    if clip.is_file():  # an earlier paid clip is kept
+        kept = clip.parent / "old" / f"{time.strftime('%Y%m%d-%H%M%S')}_{clip.name}"
+        kept.parent.mkdir(exist_ok=True)
+        clip.replace(kept)
     download(a.url, clip)
-    s["clip"] = clip.as_posix()
+    s["clip"] = f"{seg_path.resolve().parent.name}/{clip.name}"  # from the video folder, wherever the command was run
     s["clip_duration"] = round(media_duration(clip), 3)
     if a.job:
         s["job"] = a.job
@@ -588,10 +630,11 @@ def cmd_clip(a) -> None:
 
 
 def main() -> None:
-    try:
-        sys.stdout.reconfigure(encoding="utf-8")
-    except Exception:
-        pass
+    for s in (sys.stdout, sys.stderr):
+        try:
+            s.reconfigure(encoding="utf-8")
+        except Exception:
+            pass
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("text", help="текст и параметры для create_speech")
@@ -609,10 +652,8 @@ def main() -> None:
     p.add_argument("--response", required=True); p.add_argument("--n", type=int, required=True)
     p.add_argument("--speed", type=float); p.add_argument("--expressiveness", type=float)
     p.add_argument("--out", default="audio"); p.set_defaults(fn=cmd_probe_save)
-    p = sub.add_parser("segments")
-    p.add_argument("--words", required=True); p.add_argument("--audio", required=True); p.add_argument("--out", required=True)
-    p.add_argument("--ranges", required=True, help="начало-конец в секундах через запятую, 'end' — до конца")
-    p.add_argument("--min-gap", type=float, default=0.2); p.set_defaults(fn=cmd_segments)
+    p = sub.add_parser("segments", help="отрезки аватара по сценам раскадровки")
+    p.add_argument("--folder", required=True, help="папка ролика"); p.set_defaults(fn=cmd_segments)
     p = sub.add_parser("upload-list", help="файлы для create_asset_upload_batch и план клипов")
     p.add_argument("--segments", required=True)
     p.add_argument("--look", help="образ по умолчанию; поле look отрезка его перекрывает")

@@ -11,10 +11,10 @@
 // a brand intro, if enabled, is added automatically.
 // The pieces are drawn in the mode of the last full render (GPU or not, .render-modes.json); --gl=<mode> sets it by hand.
 // Use it when the timeline is unchanged: scene code, texts, positions, colors inside a range.
-// Changed scene times, words or kit -> full render. Changed sound -> remix.mjs afterwards.
+// Changed scene times, words, captions or brand -> full render (checked against .render-modes.json). Changed sound -> remix.mjs afterwards.
 import fs from 'node:fs';
 import path from 'node:path';
-import {ROOT, countFrames, die, ffmpeg, ffprobe, parseArgs, remotion, renderMode, tmpDirNear} from './util.mjs';
+import {ROOT, countFrames, die, ffmpeg, ffprobe, parseArgs, registryEntry, remotion, renderRecord, timelineHash, tmpDirNear} from './util.mjs';
 
 const {opts, positional} = parseArgs(process.argv.slice(2), ['help']);
 const usage =
@@ -33,14 +33,17 @@ const margin = parseInt(opts.margin ?? '15', 10);
 
 // Composition id -> video id (registered by sync in videos.json).
 const readJson = (p) => JSON.parse(fs.readFileSync(p, 'utf8').replace(/^\uFEFF/, ''));
-const videos = readJson(path.join(ROOT, 'videos.json'));
-const entry = videos.find((v) => v.id.replace(/_/g, '-') === comp || v.id === comp);
+const entry = registryEntry(comp);
 if (!entry) die(`composition "${comp}" not in videos.json; run npm run sync first`);
 const pub = path.join(ROOT, 'public', entry.id);
 const storyboard = readJson(path.join(pub, 'storyboard', 'storyboard.json'));
 const fps = storyboard.fps ?? 30;
 const brandFile = path.join(ROOT, 'public', '_brand', 'brand.json');
-const intro = fs.existsSync(brandFile) ? readJson(brandFile).kit?.intro ?? {} : {};
+const intro = {...(fs.existsSync(brandFile) ? readJson(brandFile).kit?.intro : {}), ...entry.kit?.intro};
+const last = renderRecord(comp);
+if (last.timeline && last.timeline !== timelineHash(comp)) {
+  die('scene times, words, captions or the brand changed since the last full render - use a full render');
+}
 const introFrames = intro.enabled ? Math.round((intro.duration ?? 1.0) * fps) : 0;
 
 let spans; // [[from, to]] in seconds, one per scene
@@ -54,6 +57,13 @@ if (opts.scene) {
 if (!spans.every(([x, y]) => y > x)) die('empty range');
 
 const total = countFrames(video);
+{
+  const [w, h, rate] = ffprobe(['-select_streams', 'v:0', '-show_entries', 'stream=width,height,r_frame_rate', '-of', 'csv=p=0', video]).trim().split(',');
+  const [n, d] = rate.split('/').map(Number);
+  if (w !== '1080' || h !== '1920' || Math.abs(n / (d || 1) - fps) > 0.01) {
+    die(`${path.basename(video)} is ${w}x${h}, ${rate} fps - patch needs a full-size render of this composition (1080x1920, ${fps} fps)`);
+  }
+}
 
 // Keyframes of the base video, as frame numbers.
 const keys = ffprobe(['-select_streams', 'v:0', '-skip_frame', 'nokey', '-show_entries', 'frame=pts_time', '-of', 'csv=p=0', video])
@@ -66,8 +76,8 @@ for (const [x, y] of spans.sort((p, q) => p[0] - q[0])) {
   const b = Math.min(total, introFrames + Math.round(y * fps) + margin); // exclusive
   const k1 = Math.max(...keys.filter((k) => k <= a));
   const k2 = keys.find((k) => k >= b) ?? total;
-  const last = ranges[ranges.length - 1];
-  if (last && k1 <= last[1]) last[1] = Math.max(last[1], k2);
+  const prev = ranges[ranges.length - 1];
+  if (prev && k1 <= prev[1]) prev[1] = Math.max(prev[1], k2);
   else ranges.push([k1, k2]);
 }
 const drawn = ranges.reduce((s, [x, y]) => s + y - x, 0);
@@ -78,7 +88,7 @@ const tmp = tmpDirNear(output, 'patch');
 process.on('exit', () => fs.rmSync(tmp, {recursive: true, force: true}));
 
 // 1. New picture for every range, in the mode of the base render.
-const base = renderMode(entry.id.replace(/_/g, '-'));
+const base = last.gl ?? 'default';
 let gl = opts.gl ?? base;
 const mids = ranges.map(([k1, k2], i) => {
   const mid = path.join(tmp, `mid${i}.mp4`);

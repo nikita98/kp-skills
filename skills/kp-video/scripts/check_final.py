@@ -39,10 +39,11 @@ def newest(folder: Path, kind: str) -> Path | None:
 
 
 def main() -> int:
-    try:
-        sys.stdout.reconfigure(encoding="utf-8")
-    except Exception:
-        pass
+    for s in (sys.stdout, sys.stderr):
+        try:
+            s.reconfigure(encoding="utf-8")
+        except Exception:
+            pass
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--folder", required=True, type=Path, help="папка ролика")
     ap.add_argument("--video", type=Path, help="по умолчанию — последний out/final_vN.mp4")
@@ -61,6 +62,8 @@ def main() -> int:
     fails, warns = [], []
 
     # 1. file, loudness, frames
+    for n in ("report.json", "contact_sheet.png", "safe_zone.png"):  # never judge this video by an older report
+        (qa_dir / n).unlink(missing_ok=True)
     args = [str(HERE / "qa.py"), "--video", str(video), "--out", str(qa_dir)]
     if (folder / "avatar" / "segments.json").is_file():
         args += ["--segments", str(folder / "avatar" / "segments.json")]
@@ -69,13 +72,15 @@ def main() -> int:
         qa = json.loads((qa_dir / "report.json").read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         qa = {"checks": []}
-        fails.append(f"qa.py не отработал: {(r.stderr or r.stdout).strip()[-300:]}")
+        fails.append(f"qa.py не отработал, файл не проверен: {(r.stderr or r.stdout).strip()[-300:]}")
     if a.draft:
         qa["checks"] = [c for c in qa["checks"] if c["check"] not in NOT_IN_DRAFT]
     for c in qa["checks"]:
         if c["ok"] is False:
             text = f"{c['check']}: {c['value']} — {c['fix']}"
             (fails if c["check"] in CRITICAL or c["check"].startswith("avatar_") else warns).append(text)
+        elif c["ok"] is None:
+            warns.append(f"не проверено — {c['check']}: {c['value']}")
 
     # 2. shares
     shares = None

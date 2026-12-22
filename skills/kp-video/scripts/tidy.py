@@ -1,163 +1,261 @@
 #!/usr/bin/env python3
-"""Light editing of a user's own recording: shorten long pauses, cut filler sounds (э, эм, мм, uh, um) and false
-starts / repeats (the last take of a phrase stays). Video or audio; the result is a new file next to the input,
-the input is never changed.
+"""Light editing of a user's own recording. The agent decides what to cut, this script only listens and cuts:
+nothing is removed unless it is in the cut list. The input is never changed.
 
-  python tidy.py --in take.mp4 [--out take_tidy.mp4] [--pause 0.5] [--keep 0.25] [--no-fillers] [--no-repeats]
-                 [--model large-v3-turbo] [--language ru] [--dry-run]
+  python tidy.py read --in raw/take.mp4
+      -> raw/take.speech.json and the same on the screen: every word with its number and time, pauses (p1, p2...),
+      sounds without words (s1, s2...) and hints (fillers, repeats, cut-off words). Hints are not decisions:
+      a repeat may be intended, a short word may be needed.
 
-  --pause    silences longer than this (s) are shortened ...
-  --keep     ... down to this (s), half on each side of the cut
-  --dry-run  only the report: what would be cut (<out>.cuts.json), no new file
+  python tidy.py cut --in raw/take.mp4 --cuts raw/take.cuts.json [--out raw/take_tidy.mp4]
+      cuts by the list, then recognizes the result again and compares it with the words that had to stay.
+      Exit 4: some of them are not heard in the result - read the report and correct the list.
 
-Report <out>.cuts.json: every cut with its reason (pause | filler | repeat), times in the input, the words removed,
-and the totals. Read it and listen to the result: a repeat may be intended («очень-очень»); then run again with
---no-repeats or cut by hand.
+Cut list, written by the agent after reading the whole text:
+  {"cuts": [{"words": [12, 15], "why": "оговорка, фраза сказана заново"},     words 12..15, both ends included
+            {"sound": "s2", "why": "кашель"}],
+   "pauses": {"longer": 0.5, "keep": 0.25, "except": ["p7"]}}                  pauses over 0.5 s -> 0.25 s, p7 stays
 
-How: pauses - by loudness (ffmpeg silencedetect, threshold from the recording's own speech level); fillers and
-repeats - by words with timings (faster-whisper, shared environment: python scripts/shared.py python --with whisper).
-Cuts get 15 ms fades: no clicks. Video is re-encoded (H.264 + AAC), jump cuts stay visible - usual for talking heads.
+A cut goes through the quietest place between two words; 15 ms fades, no clicks. Video is re-encoded (H.264 + AAC),
+jump cuts stay visible - usual for talking heads. Words: faster-whisper in the shared environment
+(python scripts/shared.py python --with whisper). Common: --model large-v3-turbo, --language ru (auto - detect).
 Python 3.10+; needs ffmpeg.
 """
 from __future__ import annotations
 
 import argparse
+import difflib
 import json
 import re
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from shared import die, use_shared_python  # noqa: E402
 
-FILLER = re.compile(r"^(э+|э-э+|эм+|ээм+|мм+|м-м+|хм+|uh+|um+|uhm+|erm+|hmm+|ah+|eh+)$", re.I)
+FILLER = re.compile(r"^(э+(-э+)*|э+м+|м+(-м+)*|хм+|uh+|um+|uhm+|erm+|hmm+|ah+|eh+)$", re.I)
 # a prompt with disfluencies makes whisper write them down instead of skipping them
 PROMPT = {"ru": "Э-э, ну, эм, вот. Мм, так, э-э, короче.", "en": "Um, uh, so, uh, like, um, you know."}
 FADE = 0.015
+FRAME = 0.01       # loudness is measured every 10 ms
+MIN_PAUSE = 0.25
+STALL = 120        # ffmpeg writes nothing for so many seconds -> it hangs
+VIDEO_OUT = {".mp4", ".mov", ".m4v", ".mkv"}
 
 
+# ---------- listening ----------
 def norm(w: str) -> str:
     return re.sub(r"[^\w-]", "", w.lower().replace("ё", "е")).strip("-")
 
 
 def probe(path: Path) -> tuple[float, bool]:
-    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type", "-of", "json",
-                        str(path)], capture_output=True, text=True)
+    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries",
+                        "format=duration:stream=codec_type:stream_disposition=attached_pic", "-of", "json", str(path)],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace")
     try:
         d = json.loads(r.stdout)
-    except ValueError:
+        total = float(d["format"]["duration"])
+    except (ValueError, KeyError):
         die(f"ffprobe не прочитал {path}")
-    kinds = {s.get("codec_type") for s in d.get("streams", [])}
-    if "audio" not in kinds:
+    streams = d.get("streams", [])
+    if not any(s.get("codec_type") == "audio" for s in streams):
         die(f"в {path} нет звука")
-    return float(d["format"]["duration"]), "video" in kinds
+    video = any(s.get("codec_type") == "video" and not (s.get("disposition") or {}).get("attached_pic") for s in streams)
+    return total, video
 
 
-def speech_level(path: Path) -> float:
-    """Loud speech level, dB: the 95th percentile of 50 ms RMS, via ffmpeg astats."""
-    r = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(path), "-vn", "-af",
-                        "asetnsamples=n=2400,astats=metadata=1:reset=1,ametadata=print:key=lavfi.astats.Overall.RMS_level",
-                        "-f", "null", "-"], capture_output=True, text=True, encoding="utf-8", errors="replace")
-    vals = sorted(float(v) for v in re.findall(r"RMS_level=(-?[\d.]+)", r.stderr) if v not in ("-inf",))
-    return vals[int(len(vals) * 0.95)] if vals else -20.0
+def loudness(audio, sr: int) -> list[float]:
+    """Peak of every 10 ms, dB."""
+    import numpy as np
+    n = int(sr * FRAME)
+    x = np.abs(audio[:len(audio) // n * n].reshape(-1, n)).max(axis=1)
+    return [float(v) for v in 20 * np.log10(np.maximum(x, 1e-5))]
 
 
-def silences(path: Path, min_len: float) -> list[tuple[float, float]]:
-    thr = max(-60.0, speech_level(path) - 28)  # 28 dB below loud speech: breath and room noise count as silence
-    r = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(path), "-vn", "-af",
-                        f"silencedetect=noise={thr:.1f}dB:d={min_len}", "-f", "null", "-"],
-                       capture_output=True, text=True, encoding="utf-8", errors="replace")
-    starts = [float(x) for x in re.findall(r"silence_start: (-?[\d.]+)", r.stderr)]
-    ends = [float(x) for x in re.findall(r"silence_end: ([\d.]+)", r.stderr)]
-    return [(max(0.0, s), e) for s, e in zip(starts, ends)]
-
-
-def words_of(path: Path, model_name: str, lang: str | None, total: float) -> list[dict]:
-    """Words with timings. Speech is recognized piece by piece between pauses (>= 0.25 s): whisper smooths repeats
-    away inside one piece («but the algorithm, but the algorithm pushed» -> once; checked 06.12.2026), while a false
-    start almost always ends with a short hesitation and becomes a piece of its own."""
-    import transcribe  # same folder: decode + model loading with the Xet fallback
-    model = transcribe.load_model(model_name)
-    audio = transcribe.decode(path)
-    sr = transcribe.SR
-    pieces, t = [], 0.0
-    for s0, e0 in silences(path, 0.25) + [(total, total)]:
-        if s0 - t > 0.08:
-            pieces.append((max(0.0, t - 0.05), min(total, s0 + 0.05)))
-        t = e0
-    out = []
-    for p0, p1 in pieces:
-        segs, _ = model.transcribe(audio[int(p0 * sr):int(p1 * sr)], language=lang, word_timestamps=True,
-                                   vad_filter=False, initial_prompt=PROMPT.get(lang or "", None),
-                                   condition_on_previous_text=False)
-        for s in segs:
-            for w in s.words or []:
-                if w.word.strip():
-                    out.append({"text": w.word.strip(), "n": norm(w.word), "start": round(float(p0 + w.start), 3),
-                                "end": round(float(min(p1, p0 + w.end)), 3)})
+def silences(level: list[float], min_len: float) -> list[tuple[float, float]]:
+    """Quiet stretches: 28 dB below loud speech, so breath and room noise count as silence."""
+    ranked = sorted(level)
+    thr = max(-60.0, ranked[int(len(ranked) * 0.95)] - 28) if ranked else -60.0
+    out, start = [], None
+    for i, v in enumerate(level + [0.0]):
+        if v < thr and i < len(level):
+            start = i if start is None else start
+        elif start is not None:
+            if (i - start) * FRAME >= min_len - 1e-9:
+                out.append((round(start * FRAME, 3), round(i * FRAME, 3)))
+            start = None
     return out
 
 
-def repeat_cuts(ws: list[dict]) -> list[dict]:
-    """False starts and repeats: the earlier take is cut, the last one stays.
-    1) a phrase of 1-4 words said again right away («я сделала я сделала»);
-    2) a cut-off word followed by the full one («сер- серьги»);
-    3) a restarted sentence: the same first 3 words again within the next 20 words."""
-    cuts, i, n = [], 0, len(ws)
-    while i < n:
-        done = False
-        for k in (4, 3, 2, 1):
-            if i + 2 * k <= n and all(ws[i + j]["n"] and ws[i + j]["n"] == ws[i + k + j]["n"] for j in range(k)):
-                if k == 1 and len(ws[i]["n"]) <= 3 and ws[i]["n"] in {"да", "нет", "очень", "так", "ну"}:
-                    continue  # «да-да», «очень-очень» are usually intended
-                cuts.append({"from": ws[i]["start"], "to": ws[i + k]["start"], "reason": "repeat",
-                             "text": " ".join(w["text"] for w in ws[i:i + k])})
-                i += k
-                done = True
-                break
-        if done:
-            continue
-        w, nx = ws[i], ws[i + 1] if i + 1 < n else None
-        if nx and 2 <= len(w["n"]) < len(nx["n"]) and nx["n"].startswith(w["n"]) and (w["text"].endswith("-") or len(w["n"]) <= 4):
-            cuts.append({"from": w["start"], "to": nx["start"], "reason": "repeat", "text": w["text"]})
-            i += 1
-            continue
-        if i + 3 <= n and all(ws[i + j]["n"] for j in range(3)):
-            head = [ws[i + j]["n"] for j in range(3)]
-            for j in range(i + 3, min(n - 2, i + 21)):
-                if [ws[j + t]["n"] for t in range(3)] == head:
-                    cuts.append({"from": ws[i]["start"], "to": ws[j]["start"], "reason": "repeat",
-                                 "text": " ".join(x["text"] for x in ws[i:j])})
-                    i = j
-                    done = True
-                    break
-        if not done:
-            i += 1
-    return cuts
+def listen(path: Path, model, lang: str | None) -> dict:
+    """Speech is recognized piece by piece between pauses: whisper smooths repeats away inside one piece, while a
+    false start almost always ends with a short hesitation and becomes a piece of its own."""
+    import transcribe  # same folder: decoding and model loading
+    audio = transcribe.decode(path)
+    sr = transcribe.SR
+    level = loudness(audio, sr)
+    total = round(len(audio) / sr, 3)
+    quiet = silences(level, MIN_PAUSE)
+    pieces, t = [], 0.0
+    for s0, e0 in quiet + [(total, total)]:
+        if s0 - t > 0.08:
+            pieces.append((t, s0))
+        t = e0
+    words, sounds = [], []
+    for a, b in pieces:
+        p0, p1 = max(0.0, a - 0.05), min(total, b + 0.05)
+        segs, _ = model.transcribe(audio[int(p0 * sr):int(p1 * sr)], language=lang, word_timestamps=True,
+                                   vad_filter=False, initial_prompt=PROMPT.get(lang or ""),
+                                   condition_on_previous_text=False)
+        found = [w for s in segs for w in (s.words or []) if w.word.strip()]
+        for w in found:
+            words.append({"i": len(words), "text": w.word.strip(), "start": round(float(p0 + w.start), 3),
+                          "end": round(float(min(p1, p0 + w.end)), 3)})
+        if not found:
+            sounds.append({"id": f"s{len(sounds) + 1}", "start": a, "end": b})
+    pauses = [{"id": f"p{n}", "start": a, "end": b} for n, (a, b) in enumerate(quiet, 1)]
+    return {"duration": total, "words": words, "pauses": pauses, "sounds": sounds, "level": level}
 
 
-def merge(cuts: list[dict], total: float) -> list[tuple[float, float]]:
-    iv = sorted((max(0.0, c["from"]), min(total, c["to"])) for c in cuts if c["to"] - c["from"] > 0.03)
-    out: list[list[float]] = []
-    for a, b in iv:
-        if out and a <= out[-1][1] + 0.15:  # no slivers between two cuts
-            out[-1][1] = max(out[-1][1], b)
+def hints(words: list[dict]) -> list[str]:
+    n = [norm(w["text"]) for w in words]
+    out = []
+    for i, w in enumerate(words):
+        if FILLER.match(n[i] or w["text"]) and not (i and re.search(r"\d$", n[i - 1])):  # «5 мм» is a unit
+            out.append(f"{i} «{w['text']}» — похоже на звук-заполнитель")
+        elif w["text"].rstrip(".,!?…").endswith("-"):
+            out.append(f"{i} «{w['text']}» — слово оборвано")
+    i = 0
+    while i < len(n):
+        k = next((k for k in (6, 5, 4, 3, 2, 1) if i + 2 * k <= len(n) and all(n[i:i + k]) and n[i:i + k] == n[i + k:i + 2 * k]), 0)
+        if k:
+            out.append(f"{i}–{i + 2 * k - 1} «{' '.join(x['text'] for x in words[i:i + 2 * k])}» — повтор подряд")
+            i += k
+            continue
+        if i + 3 <= len(n) and all(n[i:i + 3]):
+            j = next((j for j in range(i + 3, min(len(n) - 2, i + 25)) if n[j:j + 3] == n[i:i + 3]), 0)
+            if j:
+                out.append(f"{i} и {j} — фраза «{' '.join(x['text'] for x in words[i:i + 3])}…» начата дважды")
+        i += 1
+    return out
+
+
+def layout(sp: dict) -> str:
+    """The recording as text: numbered words, pauses and sounds in the order of time."""
+    rows = [(w["start"], 1, w) for w in sp["words"]] + [(p["start"], 0, p) for p in sp["pauses"]] \
+        + [(s["start"], 2, s) for s in sp["sounds"]]
+    out, line = [], []
+    for t, kind, x in sorted(rows, key=lambda r: (r[0], r[1])):
+        if kind == 1:
+            line = line or [f"{t:7.2f} "]
+            line.append(f"{x['i']}:{x['text']}")
+            continue
+        if line:
+            out.append(" ".join(line))
+            line = []
+        name = "пауза" if kind == 0 else "звук без слов"
+        out.append(f"        [{x['id']} {name} {x['end'] - x['start']:.2f} с]")
+    return "\n".join(out + ([" ".join(line)] if line else []))
+
+
+# ---------- the cut list ----------
+def quietest(level: list[float], a: float, b: float, last: bool) -> float:
+    """The quietest 10 ms in a..b; of equal ones the last or the first."""
+    i0, i1 = max(0, int(a / FRAME)), min(len(level) - 1, int(b / FRAME))
+    if i1 <= i0:
+        return round((a + b) / 2, 3)
+    low = min(level[i0:i1 + 1]) + 1.0
+    spots = [i for i in range(i0, i1 + 1) if level[i] <= low]
+    return round((spots[-1] if last else spots[0]) * FRAME + FRAME / 2, 3)
+
+
+def ranges(plan: dict, sp: dict) -> tuple[list[dict], set[int]]:
+    """Cut list -> [{from, to, why, text}] in seconds and the numbers of the removed words."""
+    words, total, level = sp["words"], sp["duration"], sp["level"]
+    named = {x["id"]: x for x in sp["pauses"] + sp["sounds"]}
+    pz = plan.get("pauses") or {}
+    longer, keep = float(pz.get("longer", 0.5)), float(pz.get("keep", 0.25))
+    if pz and keep >= longer:
+        die("pauses: keep должно быть меньше longer")
+    cuts, gone = [], set()
+    for c in plan.get("cuts") or []:
+        why = str(c.get("why") or "").strip()
+        if not why:
+            die(f"в списке вырезок нет причины (why): {json.dumps(c, ensure_ascii=False)}")
+        if "words" in c:
+            try:
+                i, j = int(c["words"][0]), int(c["words"][-1])
+            except (TypeError, ValueError, IndexError):
+                die(f"words — [первое, последнее], а там {c['words']!r}")
+            if not 0 <= i <= j < len(words):
+                die(f"words {c['words']}: слова с 0 по {len(words) - 1}")
+            end0 = words[i - 1]["end"] if i else 0.0
+            start1 = words[j + 1]["start"] if j + 1 < len(words) else total
+            # What stays around the cut is a short natural pause, not two pauses glued together.
+            a = quietest(level, max(0.0, end0 - 0.04), min(words[i]["start"] + 0.04, end0 + keep / 2 + 0.04), True) if i else 0.0
+            b = quietest(level, max(words[j]["end"] - 0.04, start1 - keep / 2 - 0.04), start1 + 0.02, False) \
+                if j + 1 < len(words) else total
+            gone |= set(range(i, j + 1))
+            text = " ".join(w["text"] for w in words[i:j + 1])
+        elif c.get("sound") in named and c["sound"].startswith("s"):
+            x = named[c["sound"]]
+            a, b, text = x["start"], x["end"], c["sound"]
         else:
-            out.append([a, b])
-    return [(a, b) for a, b in out]
+            die(f"не понял вырезку {json.dumps(c, ensure_ascii=False)}: нужны words или sound из tidy.py read")
+        cuts.append({"from": a, "to": b, "why": why, "text": text})
+    if pz:
+        leave = set(pz.get("except") or [])
+        if leave - set(named):
+            die(f"pauses.except: нет пауз {', '.join(sorted(leave - set(named)))}")
+        for p in sp["pauses"]:
+            if p["end"] - p["start"] > longer and p["id"] not in leave:
+                cuts.append({"from": round(p["start"] + keep / 2, 3), "to": round(p["end"] - keep / 2, 3),
+                             "why": "пауза", "text": p["id"]})
+    return sorted(cuts, key=lambda c: c["from"]), gone
 
 
-def keep_ranges(cut: list[tuple[float, float]], total: float) -> list[tuple[float, float]]:
+def keep_ranges(cuts: list[dict], total: float) -> list[tuple[float, float]]:
     keep, t = [], 0.0
-    for a, b in cut:
-        if a - t > 0.05:
-            keep.append((t, a))
-        t = b
-    if total - t > 0.05:
+    for c in cuts:
+        if c["to"] <= t or c["to"] - c["from"] < 0.03:
+            continue
+        if c["from"] - t > 0.02:
+            keep.append((t, c["from"]))
+        t = max(t, c["to"])
+    if total - t > 0.02:
         keep.append((t, total))
     return keep
+
+
+# ---------- cutting ----------
+def run_ffmpeg(args: list[str]) -> tuple[int, str]:
+    """ffmpeg that is stopped when it hangs (its AAC encoder may loop forever on some synthetic sounds)."""
+    with tempfile.TemporaryFile() as err:
+        p = subprocess.Popen(["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-progress", "pipe:1",
+                              "-stats_period", "2", *args], stdout=subprocess.PIPE, stderr=err)
+        moved, last = [time.monotonic()], {}
+
+        def watch() -> None:
+            for raw in p.stdout:
+                k, _, v = raw.decode("ascii", "replace").strip().partition("=")
+                if k in ("frame", "out_time_us", "total_size") and last.get(k) != v:
+                    last[k], moved[0] = v, time.monotonic()
+
+        t = threading.Thread(target=watch, daemon=True)
+        t.start()
+        while p.poll() is None:
+            if time.monotonic() - moved[0] > STALL:
+                p.kill()
+                p.wait()
+                return -1, f"ffmpeg завис: {STALL} с без движения"
+            time.sleep(0.2)
+        t.join(5)
+        err.seek(0)
+        return p.returncode, err.read().decode("utf-8", "replace")
 
 
 def render(src: Path, dst: Path, keep: list[tuple[float, float]], video: bool) -> None:
@@ -165,101 +263,144 @@ def render(src: Path, dst: Path, keep: list[tuple[float, float]], video: bool) -
     for i, (a, b) in enumerate(keep):
         d = b - a
         fade = min(FADE, d / 4)
-        parts.append(f"[0:a]atrim={a:.3f}:{b:.3f},asetpts=PTS-STARTPTS,afade=t=in:d={fade:.3f},"
-                     f"afade=t=out:st={d - fade:.3f}:d={fade:.3f}[a{i}]")
+        # first_pts=0: sound that starts later than the picture keeps its place
+        parts.append(f"[0:a:0]aresample=async=1:first_pts=0,atrim={a:.3f}:{b:.3f},asetpts=PTS-STARTPTS,"
+                     f"afade=t=in:d={fade:.3f},afade=t=out:st={d - fade:.3f}:d={fade:.3f}[a{i}]")
         if video:
-            parts.append(f"[0:v]trim={a:.3f}:{b:.3f},setpts=PTS-STARTPTS[v{i}]")
-            labels.append(f"[v{i}][a{i}]")
-        else:
-            labels.append(f"[a{i}]")
+            parts.append(f"[0:V:0]trim={a:.3f}:{b:.3f},setpts=PTS-STARTPTS[v{i}]")
+        labels.append(f"[v{i}][a{i}]" if video else f"[a{i}]")
     parts.append("".join(labels) + f"concat=n={len(keep)}:v={1 if video else 0}:a=1" + ("[v][a]" if video else "[a]"))
-    with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8") as f:
-        f.write(";\n".join(parts))
-        script = f.name
-    maps = ["-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-crf", "18", "-preset", "medium", "-pix_fmt", "yuv420p",
-            "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"] if video else ["-map", "[a]"]
-    if not video and dst.suffix.lower() in (".m4a", ".mp4", ".aac"):
-        maps += ["-c:a", "aac", "-b:a", "192k"]
-    # ffmpeg 7+ reads a filter graph from file via "-/filter_complex"; 8+ dropped "-filter_complex_script".
-    for opt in ("-/filter_complex", "-filter_complex_script"):
-        r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(src),
-                            opt, script, *maps, str(dst)], capture_output=True, text=True)
-        if r.returncode == 0 or "Option not found" not in r.stderr and "Unrecognized option" not in r.stderr:
-            break
-    Path(script).unlink(missing_ok=True)
-    if r.returncode != 0:
-        die(f"ffmpeg не собрал файл: {r.stderr[-400:]}")
+    tmp = dst.with_name(f"{dst.stem}.part{dst.suffix}")
+    with tempfile.TemporaryDirectory() as td:
+        graph = Path(td) / "graph.txt"
+        graph.write_text(";\n".join(parts), encoding="utf-8")
+        out = ["-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-crf", "18", "-preset", "medium", "-pix_fmt", "yuv420p"] \
+            if video else ["-map", "[a]"]
+        if video or dst.suffix.lower() in (".m4a", ".aac"):
+            out += ["-c:a", "aac", "-b:a", "192k"]
+        if video and dst.suffix.lower() != ".mkv":
+            out += ["-movflags", "+faststart"]
+        # ffmpeg 7+ reads a filter graph from file via "-/filter_complex"; 8+ dropped "-filter_complex_script".
+        for opt in ("-/filter_complex", "-filter_complex_script"):
+            code, err = run_ffmpeg(["-i", str(src), opt, str(graph), *out, str(tmp)])
+            if code == 0 or not re.search("Option not found|Unrecognized option", err):
+                break
+    if code != 0 or not tmp.is_file():
+        tmp.unlink(missing_ok=True)
+        die(f"ffmpeg не собрал файл, прежний результат не тронут: {err.strip()[-400:]}")
+    tmp.replace(dst)
+
+
+def lost_words(want: list[str], got: list[str]) -> list[int]:
+    """Numbers in want that the second listening did not hear, not even as a similar word."""
+    a, b = [norm(x).replace("-", "") for x in want], [norm(x).replace("-", "") for x in got]
+    out = []
+    for tag, a0, a1, b0, b1 in difflib.SequenceMatcher(a=a, b=b, autojunk=False).get_opcodes():
+        if tag not in ("delete", "replace"):
+            continue
+        heard = "".join(b[b0:b1])
+        if tag == "replace" and difflib.SequenceMatcher(a="".join(a[a0:a1]), b=heard).ratio() >= 0.75:
+            continue
+        rest = b[b0:b1]
+        for i in range(a0, a1):
+            k = next((k for k, x in enumerate(rest) if difflib.SequenceMatcher(a=a[i], b=x).ratio() >= 0.6), None)
+            if k is None:
+                if a[i] and not FILLER.match(a[i]):
+                    out.append(i)
+            else:
+                rest = rest[k + 1:]
+    return out
+
+
+# ---------- commands ----------
+def speech_path(src: Path) -> Path:
+    return src.with_name(src.stem + ".speech.json")
+
+
+def cmd_read(a) -> int:
+    probe(a.src)
+    import transcribe
+    sp = listen(a.src, transcribe.load_model(a.model), a.lang)
+    speech_path(a.src).write_text(json.dumps({"source": a.src.name, "size": a.src.stat().st_size, "model": a.model, **sp,
+                                              "level": [round(v) for v in sp["level"]]}, ensure_ascii=False) + "\n",
+                                  encoding="utf-8")
+    print(f"{a.src.name}: {sp['duration']:.1f} с, слов {len(sp['words'])}, пауз {len(sp['pauses'])}\n")
+    print(layout(sp))
+    h = hints(sp["words"])
+    if h:
+        print("\nПодсказки — только похоже, решаешь ты по смыслу:\n  " + "\n  ".join(h))
+    print(f"\nДальше: прочитай всё целиком, запиши список вырезок в {a.src.with_name(a.src.stem + '.cuts.json')} и запусти "
+          "tidy.py cut.")
+    return 0
+
+
+def cmd_cut(a) -> int:
+    total, video = probe(a.src)
+    suffix = a.src.suffix if not video or a.src.suffix.lower() in VIDEO_OUT else ".mp4"
+    out = a.out or a.src.with_name(f"{a.src.stem}_tidy{suffix}")
+    if out.resolve() == a.src.resolve():
+        die("--out совпадает с исходником: исходник не меняем")
+    try:
+        sp = json.loads(speech_path(a.src).read_text(encoding="utf-8"))
+        plan = json.loads(a.cuts.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError) as e:
+        die(f"нужны результат tidy.py read и список вырезок: {e}")
+    if sp.get("size") != a.src.stat().st_size:
+        die("запись изменилась после tidy.py read — запусти read заново")
+    cuts, gone = ranges(plan, sp)
+    end = max(total, sp["duration"]) if video else sp["duration"]
+    if cuts and cuts[-1]["to"] >= sp["duration"] - 0.01:
+        cuts[-1]["to"] = end
+    keep = keep_ranges(cuts, end)
+    if not cuts:
+        print("Резать нечего: список вырезок пуст. Дальше идёт исходник.")
+        return 0
+    if not keep:
+        die("после вырезок ничего не осталось — проверь список")
+    render(a.src, out, keep, video)
+
+    import transcribe
+    again = listen(out, transcribe.load_model(sp.get("model", a.model)), a.lang)
+    stay = [w for w in sp["words"] if w["i"] not in gone]
+    lost = [stay[i] for i in lost_words([w["text"] for w in stay], [w["text"] for w in again["words"]])]
+    print(f"{out.name}: {total:.1f} → {again['duration']:.1f} с")
+    for c in cuts:
+        if c["why"] != "пауза":
+            print(f"  вырезано {c['from']:7.2f}–{c['to']:7.2f} «{c['text'][:90]}» — {c['why']}")
+    n = sum(1 for c in cuts if c["why"] == "пауза")
+    if n:
+        print(f"  сокращено пауз: {n}")
+    print("Что слышно в результате:\n" + " ".join(w["text"] for w in again["words"]))
+    if lost:
+        print("ПРОВЕРИТЬ: должны были остаться, но в результате не слышны: "
+              + ", ".join(f"{w['i']}:{w['text']} ({w['start']:.2f} с)" for w in lost)
+              + ". Задело вырезкой — поправь список и запусти cut ещё раз; распознано иначе — оставь.")
+        return 4
+    print("Все слова, которые должны остаться, на месте.")
+    return 0
 
 
 def main() -> int:
-    try:
-        sys.stdout.reconfigure(encoding="utf-8")
-    except Exception:
-        pass
+    for s in (sys.stdout, sys.stderr):
+        try:
+            s.reconfigure(encoding="utf-8")
+        except Exception:
+            pass
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--in", dest="src", required=True, type=Path)
-    ap.add_argument("--out", type=Path)
-    ap.add_argument("--pause", type=float, default=0.5)
-    ap.add_argument("--keep", type=float, default=0.25)
-    ap.add_argument("--no-fillers", action="store_true")
-    ap.add_argument("--no-repeats", action="store_true")
-    ap.add_argument("--model", default="large-v3-turbo")
-    ap.add_argument("--language", dest="lang", default="ru", help="язык речи; auto — определить")
-    ap.add_argument("--dry-run", action="store_true")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    for name in ("read", "cut"):
+        p = sub.add_parser(name)
+        p.add_argument("--in", dest="src", required=True, type=Path)
+        p.add_argument("--model", default="large-v3-turbo")
+        p.add_argument("--language", dest="lang", default="ru", help="язык речи; auto — определить")
+    p.add_argument("--cuts", required=True, type=Path, help="список вырезок, который составил агент")
+    p.add_argument("--out", type=Path)
     a = ap.parse_args()
     if not a.src.is_file():
         die(f"нет файла {a.src}")
-    if a.keep >= a.pause:
-        die("--keep должно быть меньше --pause")
-    lang = None if a.lang == "auto" else a.lang
-    total, video = probe(a.src)
-    out = a.out or a.src.with_name(f"{a.src.stem}_tidy{a.src.suffix}")
-    if out.resolve() == a.src.resolve():
-        die("--out совпадает с исходником: исходник не меняем")
-
-    cuts = []
-    for s, e in silences(a.src, a.pause):
-        half = a.keep / 2
-        if e - s > a.keep + 0.05:
-            cuts.append({"from": round(s + half, 3), "to": round(e - half, 3), "reason": "pause",
-                         "text": f"пауза {e - s:.2f} с"})
-    words = []
-    if not (a.no_fillers and a.no_repeats):
-        use_shared_python(["faster_whisper", "numpy"], "whisper")
-        words = words_of(a.src, a.model, lang, total)
-        if not a.no_fillers:
-            for w in words:
-                if FILLER.match(w["n"] or w["text"]):
-                    cuts.append({"from": w["start"], "to": w["end"], "reason": "filler", "text": w["text"]})
-        if not a.no_repeats:
-            cuts += repeat_cuts([w for w in words if not FILLER.match(w["n"] or w["text"])])
-    cuts.sort(key=lambda c: c["from"])
-    cut = merge(cuts, total)
-    keep = keep_ranges(cut, total)
-    removed = round(sum(b - a for a, b in cut), 2)
-    report = {"input": str(a.src), "output": None if a.dry_run else str(out), "duration_in": round(total, 2),
-              "duration_out": round(sum(b - a for a, b in keep), 2), "removed_s": removed,
-              "settings": {"pause": a.pause, "keep": a.keep, "fillers": not a.no_fillers, "repeats": not a.no_repeats},
-              "counts": {r: sum(1 for c in cuts if c["reason"] == r) for r in ("pause", "filler", "repeat")},
-              "cuts": cuts, "keep": [[round(x, 3), round(y, 3)] for x, y in keep]}
-    rep_path = out.with_name(out.stem + ".cuts.json")
-    rep_path.write_text(json.dumps(report, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-    if not keep:
-        die("после чистки ничего не осталось — проверь запись")
-    if not a.dry_run:
-        if cut:
-            render(a.src, out, keep, video)
-        else:
-            import shutil
-            shutil.copyfile(a.src, out)
-    c = report["counts"]
-    print(f"{a.src.name}: {total:.1f} с → {report['duration_out']:.1f} с (−{removed:.1f} с): пауз {c['pause']}, "
-          f"слов-паразитов {c['filler']}, повторов {c['repeat']}")
-    for x in cuts:
-        if x["reason"] != "pause":
-            print(f"  {x['from']:7.2f}–{x['to']:7.2f}  {x['reason']:<6} «{x['text'][:70]}»")
-    print(("Будет: " if a.dry_run else "Готово: ") + (str(out) if not a.dry_run else "—") + f"; отчёт: {rep_path}")
-    return 0
+    a.lang = None if a.lang == "auto" else a.lang
+    use_shared_python(["faster_whisper", "numpy"], "whisper")
+    return {"read": cmd_read, "cut": cmd_cut}[a.cmd](a)
 
 
 if __name__ == "__main__":

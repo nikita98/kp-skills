@@ -270,6 +270,7 @@ def stop_server(st: dict) -> None:
 
 class App(ThreadingHTTPServer):
     daemon_threads = True
+    request_queue_size = 64  # with the default 5 Windows resets connections in a burst and the page thinks the app is closed
 
     def __init__(self, token: str):
         super().__init__(("127.0.0.1", 0), Handler)

@@ -59,27 +59,29 @@ def model(url: str) -> bytes:
 
 def probe(clip: Path) -> dict:
     r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
-                        "stream=width,height,codec_name:stream_tags=alpha_mode", "-of", "json", str(clip)],
+                        "stream=width,height,codec_name,color_space:stream_tags=alpha_mode", "-of", "json", str(clip)],
                        capture_output=True, text=True, encoding="utf-8", errors="replace")
     try:
         s = json.loads(r.stdout)["streams"][0]
     except (ValueError, KeyError, IndexError):
         die(f"ffprobe не прочитал {clip}: {r.stderr.strip()[:300]}")
     tags = {k.lower(): v for k, v in (s.get("tags") or {}).items()}
-    return {"w": s["width"], "h": s["height"], "codec": s["codec_name"], "alpha": tags.get("alpha_mode") == "1"}
+    return {"w": s["width"], "h": s["height"], "codec": s["codec_name"], "alpha": tags.get("alpha_mode") == "1",
+            "matrix": s.get("color_space")}
 
 
-def read_frames(clip: Path, first: int, count: int, fps: float, size: tuple, alpha: bool):
-    """Frames first..first+count of the clip on the composition's frame grid, RGB or RGBA."""
+def read_frames(clip: Path, first: int, count: int, fps: float, size: tuple, alpha: bool, matrix: str | None = None):
+    """Frames first..first+count of the clip on the composition's frame grid, RGB or RGBA. round=up: like Remotion,
+    the grid takes the frame at or before its time, so a 25 fps clip gives the same pictures."""
     import numpy as np
     w, h = size
     ch = 4 if alpha else 3
     cmd = ["ffmpeg", "-v", "error"]
-    if first > 0:
-        cmd += ["-ss", f"{max(0.0, (first - 0.25) / fps):.4f}"]
     if alpha:
         cmd += ["-c:v", "libvpx-vp9"]  # the default vp9 decoder drops the alpha plane
-    cmd += ["-i", str(clip), "-an", "-vf", f"fps={fps},scale={w}:{h}:flags=lanczos", "-frames:v", str(count),
+    tagged = matrix and matrix not in ("unknown", "unspecified")
+    cmd += ["-i", str(clip), "-an", "-vf", f"fps={fps}:round=up,trim=start_frame={first},setpts=PTS-STARTPTS,"
+            f"scale={w}:{h}:flags=lanczos" + ("" if tagged else ":in_color_matrix=bt709"), "-frames:v", str(count),
             "-f", "rawvideo", "-pix_fmt", "rgba" if alpha else "rgb24", "-"]
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE)
     try:
@@ -232,13 +234,13 @@ def scene_job(folder: Path, scene: dict, seg: dict, fps: float, force: bool) -> 
     def fr(sec):  # the same rounding as f() in the template (Math.round)
         return math.floor(sec * fps + 0.5)
     first = fr(seg.get("trim") or 0) + fr(scene["start"]) - fr(seg["start"])
-    count = min(fr(scene["end"]), fr(seg["start"]) + max(1, fr(seg["duration"]))) - fr(scene["start"])
+    count = min(fr(scene["end"]), max(fr(seg["start"]) + 1, fr(seg["end"]))) - fr(scene["start"])
     if first < 0 or count < 1:
         die(f"сцена {sid} ({scene['start']}–{scene['end']} с) вне отрезка {seg['id']}: заново собери segments.json")
     info = probe(clip)
     cutout = not info["alpha"]
     stamp = {"clip": seg["clip"], "clip_mtime": int(clip.stat().st_mtime), "first": first, "frames": count, "fps": fps,
-             "cutout": f"mask/{sid}.webm" if cutout else None, "v": 2}
+             "cutout": f"mask/{sid}.webm" if cutout else None, "v": 3}
     out_json, out_webm = folder / "mask" / f"{sid}.json", folder / "mask" / f"{sid}.webm"
     if not force and out_json.is_file() and (not cutout or out_webm.is_file()):
         try:
@@ -260,10 +262,12 @@ def scene_job(folder: Path, scene: dict, seg: dict, fps: float, force: bool) -> 
     if cutout:
         enc = subprocess.Popen(
             ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", f"{size[0]}x{size[1]}",
-             "-r", str(fps), "-i", "-", "-c:v", "libvpx-vp9", "-pix_fmt", "yuva420p", "-auto-alt-ref", "0", "-b:v", "0",
+             "-r", str(fps), "-i", "-", "-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuva420p",
+             "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",  # as the clip
+             "-c:v", "libvpx-vp9", "-pix_fmt", "yuva420p", "-auto-alt-ref", "0", "-b:v", "0",
              "-crf", "20", "-deadline", "good", "-cpu-used", "5", "-row-mt", "1", "-an", str(tmp)], stdin=subprocess.PIPE)
     faces, tops, last = [], [], None
-    for frame in read_frames(clip, first, count, fps, size, info["alpha"]):
+    for frame in read_frames(clip, first, count, fps, size, info["alpha"], info["matrix"]):
         rgb = frame[..., :3]
         face = face_of(cv2.resize(rgb, small, interpolation=cv2.INTER_AREA))
         faces.append(face)

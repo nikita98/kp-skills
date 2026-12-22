@@ -48,6 +48,10 @@ PIP_NET = {"PIP_RESUME_RETRIES": "30", "PIP_RETRIES": "10", "PIP_TIMEOUT": "60"}
 
 
 def die(msg: str, code: int = 1) -> None:
+    try:
+        sys.stderr.reconfigure(encoding="utf-8")
+    except Exception:
+        pass
     print(f"ОШИБКА: {msg}", file=sys.stderr)
     sys.exit(code)
 
@@ -305,10 +309,11 @@ def cmd_status(a) -> int:
 
 
 def main() -> int:
-    try:
-        sys.stdout.reconfigure(encoding="utf-8")
-    except Exception:
-        pass
+    for s in (sys.stdout, sys.stderr):
+        try:
+            s.reconfigure(encoding="utf-8")
+        except Exception:
+            pass
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("status")

@@ -26,10 +26,11 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from guard import (LOCK, POINTS, approve_files, changed_files, describe, log_entry, now,  # noqa: E402
+from guard import (CHANGED, LOCK, POINTS, approve_files, changed_files, describe, log_entry, now,  # noqa: E402
                    read_json, write_json)
+from storyboard import video_id  # noqa: E402
 
-STAGES = ["research", "visual", "ideas", "script", "voice", "avatar", "storyboard", "test", "final", "done"]
+STAGES = ["research", "visual", "ideas", "script", "voice", "storyboard", "avatar", "test", "final", "done"]
 MODE_FILE = {"avatar": "references/modes/avatar.md", "self": "references/modes/self.md",
              "custom": "references/modes/custom.md"}
 # stage -> (what it is, references to read before it, checkpoint that closes it)
@@ -39,9 +40,9 @@ STAGE_INFO = {
     "ideas": ("банк идей и выбор идеи", ["references/stages/ideas.md"], "A2"),
     "script": ("сценарий с разметкой произношения", ["references/stages/script.md"], "B"),
     "voice": ("голос: озвучка или запись", ["<режим>"], "C"),
-    "avatar": ("человек в кадре: клипы аватара или отрезки записи", ["<режим>"], None),
     "storyboard": ("раскадровка и материалы", ["references/stages/storyboard.md", "references/frame.md",
                    "references/effects.md"], None),
+    "avatar": ("человек в кадре по раскадровке: клипы аватара или отрезки записи", ["<режим>"], None),
     "test": ("монтаж: тест 8–12 с, после «да» — остальные сцены", ["references/stages/montage.md", "references/frame.md"], "D"),
     "final": ("черновик, проверка, полный рендер, выдача", ["references/stages/check.md"], "E"),
     "done": ("готово; публикация — по желанию", ["references/stages/publish.md"], "F"),
@@ -105,12 +106,20 @@ def waits_style(prog: dict) -> bool:
     return prog.get("start") == "fast" and ((prog.get("checkpoints") or {}).get("A1") or {}).get("status") == "pending"
 
 
-def next_stage(stage: str, prog: dict) -> str | None:
+def person_on_screen(d: Path) -> bool:
+    """False only when the storyboard is written and nobody is in the frame: there is nothing to do at `avatar`."""
+    sb = read_json(d / "storyboard" / "storyboard.json")
+    return not sb or any(s.get("shot") in ("avatar", "overlay") for s in sb.get("scenes", []))
+
+
+def next_stage(stage: str, prog: dict, d: Path) -> str | None:
     i = STAGES.index(stage)
     for s in STAGES[i + 1:]:
         if prog.get("start") == "fast" and s in ("research", "visual", "ideas"):
             continue
         if prog.get("start") == "topic" and s == "ideas":
+            continue
+        if s == "avatar" and not person_on_screen(d):
             continue
         return s
     return None
@@ -131,7 +140,7 @@ def cmd_init(a) -> int:
             cps["A1"] = {"status": "skipped"}
     if a.start in ("fast", "topic"):  # the idea is the user's own
         cps["A2"] = {"status": "skipped"}
-    prog = {"video_id": d.name, "stage": stage, "mode": a.mode, "start": a.start, "checkpoints": cps, "log": []}
+    prog = {"video_id": video_id(d), "stage": stage, "mode": a.mode, "start": a.start, "checkpoints": cps, "log": []}
     if a.scenario:
         prog["scenario"] = a.scenario
     log_entry(prog, f"начат: режим {a.mode}, старт {a.start}")
@@ -165,7 +174,7 @@ def cmd_next(a) -> int:
     if bad:
         print("СТОП: утверждённые файлы изменились:\n  " + "\n  ".join(bad) +
               "\nСкажи пользователю, дальше не иди (guard.py, rules.md).")
-        return 4
+        return CHANGED
     print(held)
 
     if stage in DO:
@@ -178,7 +187,7 @@ def cmd_next(a) -> int:
         print(f"Внимание: точка {', '.join(done_before)} не утверждена, а этап уже дальше. Покажи пользователю "
               f"({', '.join(WAIT[p] for p in done_before)}) и жди «да».")
     st = (cps.get(point) or {}).get("status") if point else None
-    nxt = next_stage(stage, prog)
+    nxt = next_stage(stage, prog, d)
     if stage == "script" and waits_style(prog):
         print("brand.json в проекте нет: вместе со сценарием покажи визуальную систему и бренд-кит (references/stages/style.md) и "
               f"отметь точку A1 отдельно — progress.py point {d} A1 approved --token {held_token(d)}")
@@ -258,10 +267,11 @@ def cmd_list(a) -> int:
 
 
 def main() -> int:
-    try:
-        sys.stdout.reconfigure(encoding="utf-8")
-    except Exception:
-        pass
+    for s in (sys.stdout, sys.stderr):
+        try:
+            s.reconfigure(encoding="utf-8")
+        except Exception:
+            pass
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("init")

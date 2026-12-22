@@ -9,7 +9,7 @@
         a brand intro of 1 s in a whole video: -1
 Scenes: all that lie in the video, --per frames each (beginning, middle, end). --at: own seconds of the voice timeline.
 A row of the sheet is read left to right; every frame is signed with the scene and the second. Writes
-work/sheets/<video name>_N.png (or --out <file>.png -> <file>_N.png), at most 18 frames per sheet.
+work/sheets/<video name>_N.png (or --out <file>.png -> <file>_N.png, a path from the video folder), at most 18 frames per sheet.
 Exit codes: 0 - ok, 1 - nothing to show. Python 3.10+, ffmpeg.
 """
 from __future__ import annotations
@@ -61,8 +61,11 @@ def main() -> int:
         return 1
     end = a.start + float(probe(video)["format"]["duration"])
     if a.at:
-        times = [("", float(t)) for t in a.at.split(",")]
-        times = [(s, t) for s, t in times if a.start <= t < end]
+        asked = [float(t) for t in a.at.split(",") if t.strip()]
+        times = [("", min(t, max(a.start, end - EDGE))) for t in asked if a.start <= t <= end]
+        if len(times) < len(asked):
+            print(f"В видео нет секунд {', '.join(f'{t:g}' for t in asked if not a.start <= t <= end)}: "
+                  f"в нём {a.start:g}–{end:.2f} с (кусок ролика — укажи --from, секунду его начала)", file=sys.stderr)
     else:
         sb = json.loads((a.folder / "storyboard" / "storyboard.json").read_text(encoding="utf-8-sig"))
         only = {s.strip() for s in a.scene.split(",")} if a.scene else None
@@ -70,7 +73,7 @@ def main() -> int:
     if not times:
         print(f"ОШИБКА: в видео ({a.start:g}–{end:.2f} с) нет таких сцен или секунд", file=sys.stderr)
         return 1
-    base = (a.out or a.folder / "work" / "sheets" / f"{video.stem}.png").resolve()
+    base = (a.folder / (a.out or Path("work") / "sheets" / f"{video.stem}.png")).resolve()
     base.parent.mkdir(parents=True, exist_ok=True)
     font = font_file()
     with tempfile.TemporaryDirectory() as tmp:

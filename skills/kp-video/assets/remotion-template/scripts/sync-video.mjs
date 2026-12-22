@@ -4,7 +4,6 @@
 //   node scripts/sync-video.mjs <video_dir> [--brand <brand.json>] [--no-measure]
 //
 // <video_dir>  ../topics/<topic>/videos/2026-12-01_slug  -> video_id <topic>_2026-12-01_slug
-//              (old layout ../videos/2026-12-01_slug -> video_id = folder name)
 // --brand      brand.json (default: the nearest one above <video_dir>: topic folder, then <project>/user/)
 // --no-measure skip ffmpeg loudness measurement
 //
@@ -14,8 +13,9 @@
 // Brand: brand.json, its logo and kit sounds -> public/_brand/ (paths rewritten to file names).
 // Writes public/<video_id>/meta.json: voice duration, clip sizes, loudness (LUFS) of audio files.
 // Writes src/lib/fonts.generated.ts: imports of the brand fonts (checks cyrillic subset).
-// Safe to run again after any change in the video folder: unchanged files are skipped.
-// Stops (exit 4) if a file approved at a checkpoint changed since (progress.json -> checkpoints.*.files, guard.py).
+// Safe to run again after any change in the video folder: unchanged files are skipped, files that are no longer
+// in the video folder leave public/<video_id>/ too.
+// Stops (exit 6) if a file approved at a checkpoint changed since (progress.json -> checkpoints.*.files, guard.py).
 import {spawnSync} from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -68,13 +68,15 @@ try {
 
 let copied = 0;
 let skipped = 0;
+const kept = new Set();
 const copy = (src, dst) => {
   if (!fs.existsSync(src)) die(`not found: ${src}`);
+  kept.add(path.resolve(dst));
   const s = fs.statSync(src);
   if (fs.existsSync(dst)) {
     const d = fs.statSync(dst);
     // 2 ms tolerance: copied mtime loses sub-millisecond precision.
-    if (d.size === s.size && d.mtimeMs >= s.mtimeMs - 2) {
+    if (d.size === s.size && Math.abs(d.mtimeMs - s.mtimeMs) <= 2) {
       skipped++;
       return;
     }
@@ -154,7 +156,7 @@ if (!fs.existsSync(videoDir) || !fs.statSync(videoDir).isDirectory()) die(`not a
   if (bad.length) {
     console.error(`Стоп перед sync: утверждённые файлы изменились:\n  ${bad.join('\n  ')}\n` +
       'Дальше не иди: скажи пользователю. Пользователь сам просил переделать — guard.py reset --point <точка>, затем утверждение заново.');
-    process.exit(4);
+    process.exit(6);
   }
 }
 // <project>/topics/<topic>/videos/<folder>: the topic goes into the id, so videos of different
@@ -216,8 +218,23 @@ for (const fx of (storyboard?.scenes ?? []).flatMap((sc) => sc.effects ?? [])) {
 }
 if (storyboard?.cover?.image) needed.add(assetFile(storyboard.cover.image));
 for (const rel of needed) {
-  if (rel && !fs.existsSync(path.join(out, rel))) die(`storyboard refers to "${rel}", not found in ${videoDir}`);
+  if (!rel) continue;
+  if (!fs.existsSync(path.join(videoDir, rel))) die(`storyboard refers to "${rel}", not found in ${videoDir}`);
+  copy(path.join(videoDir, rel), path.join(out, rel));
 }
+
+// Footage shorter than its scene leaves an empty frame at the end of the scene.
+for (const sc of storyboard?.scenes ?? []) {
+  const file = sc.media && assetFile(sc.media.asset ?? sc.media.file);
+  if (!file || !/\.(mp4|mov|webm|m4v|mkv)$/i.test(file)) continue;
+  const has = parseFloat(probe(path.join(videoDir, file))?.format?.duration) - (sc.media.trim ?? 0);
+  if (has < sc.end - sc.start - 0.05) {
+    console.log(`WARNING: scene ${sc.id} is ${(sc.end - sc.start).toFixed(2)} s, ${file} from "trim" lasts ${Math.max(0, has).toFixed(2)} s - ` +
+      'the end of the scene is empty: take a longer piece, an earlier trim or a shorter scene');
+  }
+}
+const idle = segments.filter((s) => storyboard?.scenes?.length && !storyboard.scenes.some((sc) => sc.avatar === s.id));
+if (idle.length) console.log(`WARNING: no scene has "avatar": ${idle.map((s) => s.id).join(', ')} - these clips are not shown`);
 
 // ---------- effects: face path and cut-out of the person (skill: scripts/mask.py) ----------
 const tracks = [];
@@ -232,7 +249,7 @@ for (const sc of (storyboard?.scenes ?? []).filter((s) => s.effects?.length)) {
   const fps = storyboard.fps ?? 30;
   const fr = (s) => Math.round(s * fps);
   const first = fr(seg.trim ?? 0) + fr(sc.start) - fr(seg.start);
-  const frames = Math.min(fr(sc.end), fr(seg.start) + Math.max(1, fr(seg.duration))) - fr(sc.start);
+  const frames = Math.min(fr(sc.end), Math.max(fr(seg.start) + 1, fr(seg.end))) - fr(sc.start);
   const mtime = Math.floor(fs.statSync(path.join(videoDir, seg.clip)).mtimeMs / 1000);
   if (t.clip !== seg.clip || t.first !== first || t.frames !== frames || t.fps !== fps || t.clip_mtime !== mtime) {
     die(`mask/${sc.id}.json is out of date (the scene or the clip changed) - ${hint}`);
@@ -279,9 +296,6 @@ for (const [role, rel] of Object.entries(brand.font_files ?? {})) {
 for (const key of ['intro', 'outro', 'transition']) {
   if (brand.kit?.[key]?.sfx) brand.kit[key].sfx = takeBrandFile(brand.kit[key].sfx);
 }
-fs.mkdirSync(brandOut, {recursive: true});
-fs.writeFileSync(path.join(brandOut, 'brand.json'), JSON.stringify(brand, null, 2) + '\n', 'utf8');
-
 // ---------- fonts: brand.json names -> src/lib/fonts.generated.ts ----------
 const norm = (s) => String(s).toLowerCase().replace(/[\s_-]+/g, '');
 let available;
@@ -305,10 +319,15 @@ for (const [role, name] of Object.entries(brand.fonts ?? {})) {
   if (!info.subsets.includes('cyrillic')) {
     die(`brand.json fonts.${role}: "${info.fontFamily}" has no cyrillic subset (${info.subsets.join(', ')})`);
   }
+  brand.fonts[role] = entry.fontFamily; // the CSS name: "JetBrainsMono" in brand.json is "JetBrains Mono" here
   const line = `  '${entry.fontFamily}': () => import('@remotion/google-fonts/${entry.importName}') as Promise<GoogleFont>,`;
   if (!fontLines.includes(line)) fontLines.push(line);
   fontNotes.push(`${role}=${entry.fontFamily} (${Object.keys(info.fonts.normal ?? {}).join('/')})`);
 }
+// One brand folder for all videos: load.ts stops a render if another topic's brand was synced after this video.
+brand.synced_from = path.relative(ROOT, brandSrc).split(path.sep).join('/');
+fs.mkdirSync(brandOut, {recursive: true});
+fs.writeFileSync(path.join(brandOut, 'brand.json'), JSON.stringify(brand, null, 2) + '\n', 'utf8');
 const fontsTs = `// Generated by scripts/sync-video.mjs from brand.json "fonts". Do not edit by hand.
 // Only these font modules get into the bundle (importing every Google font by name
 // through getAvailableFonts() makes each render bundle 1800+ chunks and run minutes longer).
@@ -325,7 +344,7 @@ if (!fs.existsSync(fontsFile) || fs.readFileSync(fontsFile, 'utf8') !== fontsTs)
 }
 
 // ---------- meta: durations, clip sizes, loudness ----------
-const meta = {voice_duration: null, clips: {}, lufs: {}, tracks};
+const meta = {voice_duration: null, clips: {}, lufs: {}, tracks, brand: brand.synced_from};
 if (args.measure && hasFfmpeg()) {
   const pv = noVoice ? null : probe(path.join(out, 'audio', 'voice.wav'));
   meta.voice_duration = pv ? Math.round(parseFloat(pv.format.duration) * 1000) / 1000 : null;
@@ -361,6 +380,20 @@ if (args.measure && hasFfmpeg()) {
   console.log('NOTE: ffmpeg/ffprobe not found - meta.json without loudness and clip sizes');
 }
 fs.writeFileSync(path.join(out, 'meta.json'), JSON.stringify(meta, null, 2) + '\n', 'utf8');
+kept.add(path.join(out, 'meta.json'));
+
+// ---------- files that left the video folder ----------
+let removed = 0;
+for (const e of fs.readdirSync(out, {withFileTypes: true, recursive: true})) {
+  const p = path.join(e.parentPath ?? e.path, e.name);
+  if (!e.isFile() || kept.has(path.resolve(p))) continue;
+  try {
+    fs.rmSync(p);
+    removed++;
+  } catch (err) {
+    console.log(`NOTE: stale copy not removed (${err.code}): ${p}`);
+  }
+}
 
 // ---------- registry ----------
 const regFile = path.join(ROOT, 'videos.json');
@@ -372,7 +405,7 @@ if (!registry.some((e) => e.id === videoId)) {
 }
 
 const rel = path.relative(ROOT, videoDir).split(path.sep).join('/');
-console.log(`Synced ${videoId}: ${copied} copied, ${skipped} unchanged.`);
+console.log(`Synced ${videoId}: ${copied} copied, ${skipped} unchanged, ${removed} stale removed.`);
 console.log(`Voice ${meta.voice_duration ?? '?'} s, words ${words.words.length}, avatar clips ${segments.length}, scenes ${storyboard?.scenes?.length ?? 0}.`);
 console.log(`Fonts (cyrillic OK, weights): ${fontNotes.join(', ')}`);
 if (Object.keys(meta.lufs).length) console.log(`Loudness, LUFS: ${JSON.stringify(meta.lufs)}`);

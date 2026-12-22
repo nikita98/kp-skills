@@ -11,6 +11,8 @@
   product (shots of the user's product)   only reported; a minimum only from an own scenario («товар 30%»)
   clip (fragments of popular videos, footage.py clip)   10-20% when the user wants them («Вставки из роликов: да»
                         in topic.md / user/user.md); otherwise only reported
+  own format            mode custom without a scenario: no targets unless «Аватар на экране» is written
+  voice only            (self/voice.json, no self/take.json) nobody on screen: 0%
   own scenario          progress.json "scenario": <slug> -> ~/.kp-video/scenarios/<slug>.md, line «Доли:»
                         (references/modes/custom.md): «нет» - no targets, the shares are only reported;
                         «в кадре 40%, товар 20%, картинки 15%» - these numbers replace the defaults
@@ -51,12 +53,16 @@ def field(path: Path, name: str) -> str | None:
     return m.group(1).strip() if m else None
 
 
+def progress(folder: Path) -> dict:
+    try:
+        return json.loads((folder / "progress.json").read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return {}
+
+
 def scenario(folder: Path) -> dict | None:
     """Targets of the user's own scenario, if the video uses one (references/modes/custom.md)."""
-    try:
-        slug = json.loads((folder / "progress.json").read_text(encoding="utf-8-sig")).get("scenario")
-    except (OSError, ValueError):
-        return None
+    slug = progress(folder).get("scenario")
     if not slug:
         return None
     path = kp_home() / "scenarios" / f"{slug}.md"
@@ -103,16 +109,21 @@ def targets(folder: Path) -> dict:
     is_self = (folder / "self" / "take.json").is_file()
     if "avatar" in sc:
         return {"avatar": sc["avatar"], "avatar_source": f"свой сценарий «{sc['name']}»", "self": is_self, **common}
+    if not sc and not raw and progress(folder).get("mode") == "custom":
+        return {"avatar": 0.0, "avatar_source": "свой формат", "self": is_self, **common, "free": True}
+    if not is_self and (folder / "self" / "voice.json").is_file():
+        return {"avatar": 0.0, "avatar_source": "записан только голос", "self": False, **common}
     if is_self:
         return {"avatar": SELF_SHARE, "avatar_source": "своя запись — 50 на 50", "self": True, **common}
     return {"avatar": avatar, "avatar_source": raw or "по умолчанию 30%", "self": False, **common}
 
 
 def main() -> int:
-    try:
-        sys.stdout.reconfigure(encoding="utf-8")
-    except Exception:
-        pass
+    for s in (sys.stdout, sys.stderr):
+        try:
+            s.reconfigure(encoding="utf-8")
+        except Exception:
+            pass
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--folder", required=True, type=Path, help="папка ролика")
     ap.add_argument("--json", action="store_true")
@@ -145,7 +156,7 @@ def main() -> int:
     if tg["free"]:
         pass  # own scenario with «Доли: нет»: the shares are only reported
     elif tg["avatar"] == 0 and person > 0:
-        problems.append(f"аватар {person}%, а в настройках «без аватара»")
+        problems.append(f"аватар {person}%, а цель — без человека в кадре ({tg['avatar_source']})")
     elif tg["avatar"] > 0 and abs(person - tg["avatar"]) > AVATAR_TOL:
         problems.append(f"{who} в кадре {person}%" + ("" if tg["self"] else " (сцены avatar и overlay)") + f" — цель {tg['avatar']:g}% ±{AVATAR_TOL:g}")
     if pct["image"] > tg["image_max"] and not tg["free"]:
@@ -178,7 +189,7 @@ def main() -> int:
                 print(f"  {name:<19} {secs[t]:6.1f} с  {pct[t]:5.1f}%")
         print(f"  монтаж всего        {total * montage / 100:6.1f} с  {montage:5.1f}%")
         if tg["free"]:
-            print("Целей нет: в своём сценарии «Доли: нет» — доли только для отчёта")
+            print("Целей нет: " + ("в своём сценарии «Доли: нет»" if tg["scenario"] else "свой формат") + " — доли только для отчёта")
         else:
             print(f"Цель: {who} {tg['avatar']:g}% ({tg['avatar_source']}), картинки ≤ {tg['image_max']:g}%"
                   + (f", товар ≥ {tg['product_min']:g}%" if tg["product_mode"] else "")

@@ -4,6 +4,7 @@
 import React from 'react';
 import {AbsoluteFill, Img, interpolate, spring, useCurrentFrame, useVideoConfig} from 'remotion';
 import {useVideo} from '../lib/context';
+import {fitWords} from '../lib/fit';
 import {SAFE, SAFE_BOX} from '../lib/kit';
 import {brandFile} from '../lib/paths';
 import type {KitIntro} from '../types';
@@ -45,7 +46,7 @@ export const BrandCard: React.FC<{spec: KitIntro; durationInFrames: number}> = (
             style={{
               fontFamily: fonts.display,
               fontWeight: 700,
-              fontSize: 110,
+              fontSize: fitWords(spec.title, {family: fonts.display, size: 110, room: SAFE_BOX.width, uppercase: true}),
               lineHeight: 1.05,
               textTransform: 'uppercase',
               color: c(spec.color, 'light'),

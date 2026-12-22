@@ -37,7 +37,9 @@ Python 3.10+, stdlib only; fetch and clip need ffmpeg and yt-dlp (python shared.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import html
+import http.client
 import json
 import os
 import re
@@ -59,6 +61,17 @@ IMG_EXT = {"image/jpeg": ".jpg", "image/jpg": ".jpg", "image/png": ".png", "imag
 LONG_S = 20 * 60  # longer sources are downloaded only with --long
 
 
+def web_url(url: str) -> str:
+    """Cyrillic and spaces of a pasted address -> %XX, the domain -> punycode."""
+    p = urllib.parse.urlsplit(url.strip())
+    try:
+        host = p.netloc.encode("ascii").decode()
+    except UnicodeEncodeError:
+        host = p.netloc.encode("idna").decode()
+    q = lambda s: urllib.parse.quote(s, safe="%/:=&?~+!$,;'@()*[]|")
+    return urllib.parse.urlunsplit((p.scheme, host, q(p.path), q(p.query), ""))
+
+
 def die(msg: str, code: int = 1) -> None:
     print(f"ОШИБКА: {msg}", file=sys.stderr)
     sys.exit(code)
@@ -70,13 +83,14 @@ def get(url: str, timeout: int = 40, browser: bool = False) -> tuple[bytes, str,
     """GET with two retries on 429/503 (Wikimedia limits shared IPs). Returns body, content type, final URL."""
     headers = {"User-Agent": BROWSER_UA if browser else UA, "Accept": "*/*"}
     for attempt in range(3):
-        req = urllib.request.Request(url, headers=headers)
         try:
+            req = urllib.request.Request(web_url(url), headers=headers)
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 return r.read(), r.headers.get("Content-Type", "").split(";")[0].strip().lower(), r.geturl()
         except urllib.error.HTTPError as e:
             if e.code in (429, 503) and attempt < 2:
-                wait = int(e.headers.get("Retry-After") or 0) or (4, 10)[attempt]
+                after = (e.headers.get("Retry-After") or "").strip()  # seconds or a date
+                wait = (int(after) if after.isdigit() else 0) or (4, 10)[attempt]
                 daily_out = any(k.lower().startswith("x-ratelimit-available") and "sustained" in k.lower() and v.strip() == "0"
                                 for k, v in e.headers.items())
                 if wait > 15 or daily_out:  # a long or daily limit: do not hang, go to the next source
@@ -87,6 +101,8 @@ def get(url: str, timeout: int = 40, browser: bool = False) -> tuple[bytes, str,
                 headers["User-Agent"], browser = BROWSER_UA, True
                 continue
             raise
+        except (http.client.HTTPException, ValueError) as e:  # a cut answer, an address that is not one
+            raise urllib.error.URLError(f"{type(e).__name__}: {e}") from None
     raise urllib.error.URLError("повторы не помогли")
 
 
@@ -251,7 +267,14 @@ def image_size(path: Path) -> tuple[int, int] | None:
     r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
                         "-of", "csv=p=0:s=x", str(path)], capture_output=True, text=True)
     m = re.match(r"(\d+)x(\d+)", r.stdout.strip())
-    return (int(m.group(1)), int(m.group(2))) if m else None
+    size = (int(m.group(1)), int(m.group(2))) if m else (0, 0)
+    return size if min(size) > 0 else None  # an SVG has no size in pixels
+
+
+def has_alpha(path: Path) -> bool:
+    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=pix_fmt", "-of",
+                        "csv=p=0", str(path)], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    return bool(re.match(r"(yuva|gbrap|argb|rgba|abgr|bgra|ya)", r.stdout.strip()))
 
 
 def cmd_image(a) -> int:
@@ -275,7 +298,7 @@ def cmd_image(a) -> int:
     ext = IMG_EXT.get(ctype) or Path(urllib.parse.urlsplit(final).path).suffix.lower().replace(".jpeg", ".jpg")
     if ext not in IMG_EXT.values():
         die(f"по ссылке не картинка ({ctype or 'тип не указан'})")
-    if len(body) < 2048:
+    if len(body) < 2048 and ext != ".svg":  # a vector logo is small by nature
         die("файл слишком маленький — это не фото, а значок или заглушка")
     rec0 = {"kind": "photo", "url": url, "source": page}
     if dup := find_record(a.folder, rec0):
@@ -285,8 +308,8 @@ def cmd_image(a) -> int:
     dest = unique(a.folder / "assets" / "img" / f"{name}{ext}")
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_bytes(body)
-    if ext in (".webp", ".avif") and shutil.which("ffmpeg"):  # the safest for Remotion and every viewer: JPEG
-        jpg = unique(dest.with_suffix(".jpg"))
+    if ext in (".webp", ".avif") and shutil.which("ffmpeg"):  # the safest for Remotion and every viewer: JPEG, PNG
+        jpg = unique(dest.with_suffix(".png" if has_alpha(dest) else ".jpg"))
         if subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(dest), "-q:v", "2", str(jpg)]).returncode == 0:
             dest.unlink()
             dest = jpg
@@ -320,7 +343,7 @@ def ytdlp_retry(args: list[str]) -> subprocess.CompletedProcess:
     """YouTube sometimes asks to confirm you are not a bot and lets the next request through: wait and repeat."""
     for wait in (20, 60, 0):
         r = ytdlp(args, capture=True)
-        if r.returncode == 0 or not wait or not bot_check(r.stderr):
+        if r.returncode == 0 or not wait or "not a bot" not in (r.stderr or "").lower():
             return r
         print(f"YouTube просит подтвердить, что это не робот: повторю через {wait} с.", flush=True)
         time.sleep(wait)
@@ -431,7 +454,10 @@ def source_for(folder: Path, url: str, allow_long: bool) -> tuple[Path, dict]:
     if dur > LONG_S and not allow_long:
         die(f"ролик длинный ({dur / 60:.0f} мин): скачается целиком. Возьми ролик короче (реклама, Shorts) "
             "или добавь --long.")
-    key = slug(f"{info.get('extractor_key', 'web')}_{info.get('id', 'video')}", "video")
+    site = info.get("extractor_key") or "web"
+    key = slug(f"{site}_{info.get('id', 'video')}", "video")
+    if site.lower() in ("web", "generic", "html5mediaembed"):  # the id is just the file name there: «video»
+        key += "-" + hashlib.sha256(url.encode("utf-8")).hexdigest()[:8]
     out = src_dir / f"{key}.mp4"
     if not out.is_file():
         print(f"Скачиваю «{(info.get('title') or '')[:60]}» ({dur:.0f} с) в {out.relative_to(folder)}…", flush=True)
@@ -483,7 +509,7 @@ def cmd_fetch(a) -> int:
     sheet = Path(f"{stem}_sheet{suffix}.jpg")
     # one frame per cell, taken exactly at the cell's time (select by time, not fps rounding)
     cells = [round(t0 + i * step, 2) for i in range(cols * rows) if t0 + i * step < t1]
-    sel = "+".join(f"lt(prev_pts*TB\\,{t:.3f})*gte(pts*TB\\,{t:.3f})" for t in cells)
+    sel = "+".join(f"(isnan(prev_pts)+lt(prev_pts*TB\\,{t:.3f}))*gte(pts*TB\\,{t:.3f})" for t in cells)
     r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(src), "-vf",
                         f"select='{sel}',scale=320:-2,tile={cols}x{rows}:padding=4:color=black", "-fps_mode", "passthrough",
                         "-frames:v", "1", "-q:v", "3", str(sheet)])
@@ -554,10 +580,11 @@ def cmd_list(a) -> int:
 
 
 def main() -> int:
-    try:
-        sys.stdout.reconfigure(encoding="utf-8")
-    except Exception:
-        pass
+    for s in (sys.stdout, sys.stderr):
+        try:
+            s.reconfigure(encoding="utf-8")
+        except Exception:
+            pass
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("search-images", help="бесплатный поиск фото: Openverse и Wikimedia Commons")

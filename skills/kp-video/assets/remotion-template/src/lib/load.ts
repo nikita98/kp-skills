@@ -19,7 +19,11 @@ import type {
 import {mergeKit} from './kit';
 import {BRAND_DIR, videoFile, brandFile} from './paths';
 
-const SYNC_HINT = (id: string) => `Run: npm run sync -- ../videos/${id}`;
+// video id = <topic>_<folder>; the topic is separate in videos.json, a folder name may hold "_" too
+const SYNC_HINT = (id: string) => {
+  const topic = (registry as RegistryEntry[]).find((e) => e.id === id)?.topic;
+  return `Run: npm run sync -- ${topic ? `../topics/${topic}/videos/${id.slice(topic.length + 1)}` : '<video folder>'}`;
+};
 
 const fetchJson = async <T>(url: string, label: string, hint: string, optional = false): Promise<T | null> => {
   const res = await fetch(url);
@@ -68,6 +72,9 @@ export const loadVideoData = async (videoId: string): Promise<VideoData> => {
     throw new Error(`${videoId}/audio/words.json has no words`);
   }
   const brand = brandJson!;
+  if (metaFile?.brand && brand.synced_from !== metaFile.brand) {
+    throw new Error(`public/_brand holds the brand of another topic (${brand.synced_from}), this video needs ${metaFile.brand}. ${hint}`);
+  }
   const storyboard: Storyboard = storyboardFile ?? {scenes: []};
   const fps = storyboard.fps ?? 30;
   const kit = mergeKit(brand.kit, entry?.kit);
@@ -120,7 +127,7 @@ export const calculateVideoMetadata: CalculateMetadataFunction<VideoProps> = asy
 
 export const calculateCoverMetadata: CalculateMetadataFunction<VideoProps> = async ({props}) => {
   const data = await loadVideoData(props.videoId);
-  return {width: 1080, height: 1920, props: {...props, data}};
+  return {fps: data.fps, width: 1080, height: 1920, props: {...props, data}};
 };
 
 // Asset id ("a03") or relative path ("assets/music.mp3") -> relative path in the video folder.

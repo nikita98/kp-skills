@@ -3,6 +3,7 @@
 
   python transcribe.py files <video or audio> [more…] [--out-dir <folder>]     competitor videos without subtitles:
                                                                                <name>.transcript.json, .srt, .txt
+                                                                               (a file without sound does not stop the rest)
   python transcribe.py voice --folder <video folder> --script script/script_v2.json [--audio audio/voice.wav]
                              [--pron <project>/user/pronunciation.json]
         voice-over WITHOUT HeyGen timings (user's own recording, another TTS): audio/words.json and audio/captions.json
@@ -48,10 +49,11 @@ def stamp(t: float) -> str:
 def decode(path: Path):
     """Mono 16 kHz float32 samples via ffmpeg (any audio or video file)."""
     import numpy as np
-    r = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-i", str(path), "-vn", "-ac", "1", "-ar", str(SR),
-                        "-f", "f32le", "-"], capture_output=True)
+    # first_pts=0: when the sound starts later than the picture, times still count from the start of the video
+    r = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-i", str(path), "-vn", "-af", "aresample=async=1:first_pts=0",
+                        "-ac", "1", "-ar", str(SR), "-f", "f32le", "-"], capture_output=True)
     if r.returncode != 0:
-        die(f"ffmpeg не прочитал {path}: {r.stderr.decode('utf-8', 'replace')[:300]}")
+        die(f"в {path} нет звука, или ffmpeg его не прочитал: {r.stderr.decode('utf-8', 'replace')[:300]}")
     x = np.frombuffer(r.stdout, dtype=np.float32)
     if not len(x):
         die(f"в {path} нет звука")
@@ -59,18 +61,37 @@ def decode(path: Path):
 
 
 def load_model(name: str):
+    """The model on the video card; on the processor when there is no card or its CUDA libraries are missing
+    (the model loads then, but the first recognition fails)."""
+    import numpy as np
+    model, cuda = open_model(name)
+    if not cuda:
+        return model
+    try:
+        list(model.transcribe(np.zeros(SR, dtype=np.float32), language="en")[0])
+        return model
+    except Exception as e:
+        print(f"Видеокарта не подошла ({str(e)[:120]}), считаю на процессоре…", flush=True)
+        return open_model(name, cpu=True)[0]
+
+
+def open_model(name: str, cpu: bool = False):
     from faster_whisper import WhisperModel
     try:
         import ctranslate2
         cuda = ctranslate2.get_cuda_device_count() > 0
     except Exception:
         cuda = False
+    cuda = cuda and not cpu
     device, ctype = ("cuda", "float16") if cuda else ("cpu", "int8")
     print(f"Модель {name} ({device}); на новом компьютере первый запуск скачивает её в общий кеш моделей…", flush=True)
     try:
-        return WhisperModel(name, device=device, compute_type=ctype)
+        return WhisperModel(name, device=device, compute_type=ctype), cuda
     except Exception as e:  # the Xet download protocol of Hugging Face can be blocked by a network; plain HTTP works
         if not re.search(r"xet|CAS", str(e), re.I):
+            if cuda:
+                print(f"Видеокарта не подошла ({str(e)[:120]}), считаю на процессоре…", flush=True)
+                return open_model(name, cpu=True)
             raise
         print("Загрузка через Xet не прошла, пробую обычную загрузку…", flush=True)
         os.environ["HF_HUB_DISABLE_XET"] = "1"
@@ -79,7 +100,7 @@ def load_model(name: str):
             hc.HF_HUB_DISABLE_XET = True
         except Exception:
             pass
-        return WhisperModel(name, device=device, compute_type=ctype)
+        return WhisperModel(name, device=device, compute_type=ctype), cuda
 
 
 def recognize(model, path: Path, language: str | None):
@@ -93,24 +114,46 @@ def recognize(model, path: Path, language: str | None):
 
 
 # ------------------------------------------------------------------------------------------------------------ files
+def names(files: list[Path], out_dir: Path | None) -> list[Path]:
+    """Base path of the results per file; files with one name in one folder get _2, _3."""
+    out, used = [], set()
+    for src in files:
+        base, n = (out_dir or src.parent) / src.stem, 1
+        while str(base).lower() in used:
+            n += 1
+            base = base.with_name(f"{src.stem}_{n}")
+        used.add(str(base).lower())
+        out.append(base)
+    return out
+
+
 def cmd_files(a, model) -> int:
-    for src in a.files:
-        out_dir = Path(a.out_dir) if a.out_dir else src.parent
-        base = out_dir / src.stem
+    out_dir = Path(a.out_dir) if a.out_dir else None
+    failed = []
+    for src, base in zip(a.files, names(a.files, out_dir)):
+        out_dir = base.parent
         jp = base.with_name(base.name + ".transcript.json")
         if jp.is_file() and not a.force:
             print(f"есть: {jp.name} (--force — заново)")
             continue
         t0 = time.time()
-        segs, lang, dur = recognize(model, src, a.lang)
+        try:
+            segs, lang, dur = recognize(model, src, a.lang)
+        except SystemExit:  # the reason is printed already
+            failed.append(src.name)
+            continue
         out_dir.mkdir(parents=True, exist_ok=True)
         jp.write_text(json.dumps({"source": src.name, "language": lang, "duration": dur, "model": a.model,
                                   "segments": segs}, ensure_ascii=False, indent=1), encoding="utf-8")
-        base.with_name(base.name + ".srt").write_text(
+        # .transcript.txt, not .txt: next to the recording the user may keep a text of the same name
+        base.with_name(base.name + ".transcript.srt").write_text(
             "".join(f"{i}\n{stamp(s['start'])} --> {stamp(s['end'])}\n{s['text']}\n\n" for i, s in enumerate(segs, 1)),
             encoding="utf-8")
-        base.with_name(base.name + ".txt").write_text("\n".join(s["text"] for s in segs) + "\n", encoding="utf-8")
+        base.with_name(base.name + ".transcript.txt").write_text("\n".join(s["text"] for s in segs) + "\n", encoding="utf-8")
         print(f"ok: {src.name} — {dur:.0f} с за {time.time() - t0:.0f} с → {jp.name}, .srt, .txt")
+    if failed:
+        print(f"Не распознаны: {', '.join(failed)}", file=sys.stderr)
+        return 1
     return 0
 
 
@@ -161,17 +204,17 @@ def cmd_voice(a, model) -> int:
                     pairs.append((i, k))
                     differ.append(f"{tts[tts_words[i][0]:tts_words[i][1]]} → {heard[k]['text']} ({heard[k]['start']:.1f} с)")
                     j = k + 1
-    chars, matched_tts, matched_heard = [], set(), set()
+    times, matched_tts, matched_heard = {}, set(), set()
     for i, j in pairs:
         s0, s1, _ = tts_words[i]
         w = heard[j]
         n = s1 - s0
         for c in range(n):  # spread the word's time over its characters
-            chars.append({"text": tts[s0 + c], "start_time": w["start"] + (w["end"] - w["start"]) * c / n,
-                          "end_time": w["start"] + (w["end"] - w["start"]) * (c + 1) / n})
+            times[s0 + c] = (w["start"] + (w["end"] - w["start"]) * c / n,
+                             w["start"] + (w["end"] - w["start"]) * (c + 1) / n)
         matched_tts.add(i)
         matched_heard.add(j)
-    words = heygen.words_from_chars(display, tts, mp, chars)
+    words = heygen.words_from_times(display, mp, times)
     not_heard = [tts[s0:s1] for i, (s0, s1, _) in enumerate(tts_words) if i not in matched_tts]
     extra = [f"{w['text']} ({w['start']:.1f} с)" for i, w in enumerate(heard) if i not in matched_heard]
     share = len(matched_tts) / max(1, len(tts_words))
@@ -207,10 +250,11 @@ def cmd_voice(a, model) -> int:
 
 
 def main() -> int:
-    try:
-        sys.stdout.reconfigure(encoding="utf-8")
-    except Exception:
-        pass
+    for s in (sys.stdout, sys.stderr):
+        try:
+            s.reconfigure(encoding="utf-8")
+        except Exception:
+            pass
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("files")

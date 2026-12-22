@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import base64
+import http.client
 import json
 import os
+import socket
 import time
 import urllib.error
 import urllib.parse
@@ -13,6 +15,10 @@ from pathlib import Path
 
 class BufferError(Exception):
     pass
+
+
+class BufferUnknown(BufferError):
+    """The request may have been accepted: no readable answer. Never send a post again after it."""
 
 
 class BufferClient:
@@ -36,9 +42,13 @@ class BufferClient:
                                   + str(exc.headers.get("Retry-After", "неизвестно")) + " с") from None
             if exc.code in (401, 403):
                 raise BufferError(f"Buffer: ключ не принят или нет прав ({exc.code})") from None
-            raise BufferError(f"Buffer: HTTP {exc.code}") from None
-        except (urllib.error.URLError, OSError, ValueError):
-            raise BufferError("Buffer: нет связи или неверный ответ сервиса") from None
+            raise (BufferUnknown if exc.code >= 500 else BufferError)(f"Buffer: HTTP {exc.code}") from None
+        except urllib.error.URLError as exc:
+            if isinstance(exc.reason, (ConnectionRefusedError, socket.gaierror)):  # the request never left
+                raise BufferError("Buffer: нет связи с сервисом") from None
+            raise BufferUnknown("Buffer: связь оборвалась, ответа нет") from None
+        except (OSError, ValueError, http.client.HTTPException):
+            raise BufferUnknown("Buffer: связь оборвалась или ответ не прочитан") from None
 
     def graphql(self, query, variables=None):
         data, _ = self.request(self.endpoint, data=json.dumps(
@@ -48,7 +58,7 @@ class BufferClient:
             message = "; ".join(str(e.get("message", "ошибка GraphQL")) for e in data["errors"])
             raise BufferError("Buffer: " + message.replace(self.key, "***"))
         if not isinstance(data.get("data"), dict):
-            raise BufferError("Buffer: в ответе нет data")
+            raise BufferUnknown("Buffer: в ответе нет data")
         return data["data"]
 
     def channels(self):
@@ -115,7 +125,7 @@ class BufferClient:
                                      "privacy": cfg.get("privacy", "public"),
                                      "madeForKids": cfg.get("made_for_kids", False)}}
         video = {"id": asset_id}
-        thumbnail = cfg.get("thumbnail_offset", cfg.get("thumb_offset_ms", cfg.get("cover_ms")))
+        thumbnail = cfg.get("thumb_offset_ms")
         if thumbnail is not None:
             video["metadata"] = {"thumbnailOffset": thumbnail}
         payload = {"channelId": channel["id"], "text": text, "mode": "shareNow",
@@ -124,8 +134,10 @@ class BufferClient:
         result = self.graphql("mutation($input: CreatePostInput!) { createPost(input:$input) { "
                               "... on PostActionSuccess { post { id text dueAt externalLink } } "
                               "... on MutationError { message } } }", {"input": payload})["createPost"]
-        if not result.get("post", {}).get("id"):
-            raise BufferError("Buffer: " + str(result.get("message", "пост не создан")).replace(self.key, "***"))
+        if not (result.get("post") or {}).get("id"):
+            if result.get("message"):
+                raise BufferError("Buffer: " + str(result["message"]).replace(self.key, "***"))
+            raise BufferUnknown("Buffer: в ответе нет номера поста")
         entry = {"id": result["post"]["id"], "status": "processing", "via": "buffer",
                  "channel_id": channel["id"], "scheduling_type": payload["schedulingType"]}
         if result["post"].get("externalLink"):

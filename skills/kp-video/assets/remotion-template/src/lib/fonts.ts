@@ -35,7 +35,7 @@ export const loadGoogleFont = (name: string, weights: string[]): Promise<string>
   const p = (async () => {
     const family = Object.keys(FONT_LOADERS).find((k) => norm(k) === norm(name));
     if (!family) {
-      throw new Error(`Font "${name}" from brand.json is not in src/lib/fonts.generated.ts. Run: npm run sync -- ../videos/<video_id>`);
+      throw new Error(`Font "${name}" from brand.json is not in src/lib/fonts.generated.ts. Run: npm run sync -- <video folder>`);
     }
     const font = await FONT_LOADERS[family]();
     const info = font.getInfo();
@@ -45,7 +45,8 @@ export const loadGoogleFont = (name: string, weights: string[]): Promise<string>
     const available = Object.keys(info.fonts.normal ?? {});
     let use = weights.filter((w) => available.includes(w));
     if (use.length === 0) use = available.slice(0, 1);
-    const subsets = ['cyrillic', 'latin'].filter((s) => info.subsets.includes(s));
+    const subsets = ['cyrillic', 'latin', 'latin-ext'].filter((s) => info.subsets.includes(s));
+    // latin-ext: the ruble sign
     const loaded = font.loadFont('normal', {weights: use, subsets, ignoreTooManyRequestsWarning: true});
     await loaded.waitUntilDone();
     return loaded.fontFamily;
