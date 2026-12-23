@@ -1,6 +1,6 @@
 # Файлы проекта и ролика
 
-Справка: где что лежит и что пишут скрипты. Формат того, что пишешь ты, — в файле своего этапа: `user/user.md` и `topic.md` — `stages/start.md`; `research/*` — `stages/research.md`; `meta.json` образца — `tasks/ref-video.md`; `user/brand.json` — `stages/style.md`; `ideas.json` — `stages/ideas.md`; сценарий — `stages/script.md`; `storyboard.json` и `assets.json` — `stages/storyboard.md`; `report.md` — `stages/check.md`; `post.json` — `stages/publish.md`; `user/preferences.md` — `rules.md`; свой сценарий — `modes/custom.md`.
+Справка: где что лежит и что пишут скрипты. Формат того, что пишешь ты, — в файле своего этапа: `user/user.md` и `topic.md` — `stages/start.md`; `research/*` — `stages/research.md`; `meta.json` образца — `tasks/ref-video.md`; `user/brand.json` — `stages/style.md`; `ideas.json`, `hooks.json` — `stages/ideas.md`; сценарий — `stages/script.md`; `storyboard.json` и `assets.json` — `stages/storyboard.md`; `report.md` — `stages/check.md`; `post.json` — `stages/publish.md`; `user/preferences.md` — `rules.md`; свой сценарий — `modes/custom.md`.
 
 Время — секунды с тремя знаками от начала `voice.wav`.
 
@@ -15,10 +15,10 @@
   remotion/                   проект Remotion: videos.json — реестр, public/<video_id>/ — данные роликов (npm run sync),
                               node_modules — ссылка на общий Remotion
   topics/<тема>/
-    topic.md  ideas.json
+    topic.md  ideas.json  hooks.json   хуки, которые понравились пользователю
     research/
       index.md  styles.json
-      <ГГГГ-ММ-ДД>/           снимок: search_*.json, similar_*.json, accounts*.json, table.md, competitors.md, research.md;
+      <ГГГГ-ММ-ДД>/           снимок: search_*.json, similar_*.json, accounts*.json, table.md, competitors.md, own.md (свои аккаунты), research.md;
                               не перезаписывается
     refs/<площадка>_<id>/     ролик-образец: video.mp4, субтитры, frames/, rhythm.json, rhythm.md, analysis.md, meta.json;
                               один на все снимки
@@ -39,20 +39,20 @@
       publish/                post.json, log.json, upload.mp4
       work/<задача>/          черновики субагентов; sheets/ — листы кадров (sheet.py)
 ~/.kp-video/                  общее на компьютер (KP_HOME): keys.env, venv/, remotion/<версии>/, scenarios/<slug>.md,
-                              projects.json — проекты для приложения, app-server.json и app.html — само приложение
+                              projects.json — проекты для студии, app-address.json (постоянный адрес), app-server.json и app.html — сама студия
 ```
 `video_id` = `<тема>_<папка ролика>`; id композиции Remotion — он же с `-` вместо `_`, обложка — `<id>-cover`.
 
 ## progress.json — `progress.py`
 ```json
-{"video_id": "neuro-content_2026-12-01_skolko-stoit-rolik", "stage": "voice", "mode": "avatar", "start": "full",
+{"video_id": "neuro-content_2026-12-01_skolko-stoit-rolik", "title": "Сколько стоит ролик с аватаром", "stage": "voice", "mode": "avatar", "start": "full",
  "checkpoints": {"A1": {"status": "approved", "at": "2026-12-01", "what": "brand.json v1"},
                  "A2": {"status": "approved", "at": "2026-12-01", "what": "идея #8"},
                  "B": {"status": "approved", "at": "2026-12-01", "files": {"script/script_v2.json": "<sha256>"}},
                  "C": {"status": "pending"}, "D": {"status": "pending"}, "E": {"status": "pending"}},
  "log": [{"at": "2026-12-01T14:05", "stage": "script", "note": "v2: правки 1–3"}]}
 ```
-Этапы: research → visual → ideas → script → voice → storyboard → avatar → test → final → done. Нет сцен с человеком — `avatar` пропускается сам. Статус точки: `pending`, `approved`, `skipped`. `files` — контрольные суммы утверждённого, их сверяют скрипты. `scenario` — свой сценарий при `mode: custom`.
+Этапы: research → visual → ideas → script → voice → storyboard → avatar → test → final → done. Нет сцен с человеком — `avatar` пропускается сам. Статус точки: `pending`, `approved`, `skipped`. `files` — контрольные суммы утверждённого, их сверяют скрипты. `title` — под каким именем ролик виден в студии, пока не выбран хук. `scenario` — свой сценарий при `mode: custom`.
 
 ## audio/words.json
 ```json

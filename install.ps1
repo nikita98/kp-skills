@@ -3,7 +3,7 @@
 #   irm https://raw.githubusercontent.com/nikita98/kp-skills/main/install.ps1 | iex
 # Переменные (для проверки и форков): KP_SKILLS_REPO (owner/repo), KP_SKILLS_REF (ветка), KP_SKILLS_ZIP (URL или
 # путь к zip), KP_SKILLS (имена скиллов через пробел), KP_NO_PROGRAMS=1 — только скилл, без программ,
-# KP_HOME — другая папка вместо .kp-video, KP_NO_APP=1 — не открывать приложение kp-video в конце,
+# KP_HOME — другая папка вместо .kp-video, KP_NO_APP=1 — не открывать студию kp-video в конце,
 # KP_UI=plain — без перерисовки строки (одна строка на шаг), KP_UI=tty — перерисовка даже при перенаправлении вывода,
 # KP_ASCII=1 — полоска из # и - вместо блоков.
 # Весь вывод внешних программ пишется в %USERPROFILE%\.kp-video\install.log (перезаписывается при каждом запуске).
@@ -19,7 +19,7 @@ function Install-KpSkills {
     $repo = if ($env:KP_SKILLS_REPO) { $env:KP_SKILLS_REPO } else { 'nikita98/kp-skills' }
     $ref = if ($env:KP_SKILLS_REF) { $env:KP_SKILLS_REF } else { 'main' }
     $zip = if ($env:KP_SKILLS_ZIP) { $env:KP_SKILLS_ZIP } else { "https://github.com/$repo/archive/refs/heads/$ref.zip" }
-    $skills = if ($env:KP_SKILLS) { $env:KP_SKILLS -split '\s+' | Where-Object { $_ } } else { @('kp-video') }
+    $skills = if ($env:KP_SKILLS) { $env:KP_SKILLS -split '\s+' | Where-Object { $_ } } else { @('kp-video', 'kp-threads') }
     $kp = if ($env:KP_HOME) { $env:KP_HOME } else { Join-Path $env:USERPROFILE '.kp-video' }
     $bin = Join-Path $kp 'bin'
     $nodeDir = Join-Path $kp 'node'
@@ -267,7 +267,7 @@ function Install-KpSkills {
     $ok = $false
     try {
         if ($ui.tty) { try { [Console]::CursorVisible = $false; $ui.cur = $true } catch {} }
-        Say 'Устанавливаю kp-video и нужные программы. Это может занять до получаса, зависит от интернета.'
+        Say 'Устанавливаю «Контент стратег» и нужные программы. Это может занять до получаса, зависит от интернета.'
         Say 'Ничего нажимать не нужно, просто не закрывайте это окно.'
         Say ''
         Wlog "Скиллы: $($skills -join ', '); архив: $zip; KP_HOME: $kp"
@@ -426,7 +426,7 @@ function Install-KpSkills {
             Say 'Готово, всё установлено.'
         }
         if ($found.Count -gt 0) {
-            # 5. Приложение: дальше пользователь идёт по нему (app.py — локальное приложение с полями для ключей; без Python — файлом без полей)
+            # 5. Студия, раздел «Гайд»: дальше пользователь идёт по нему (app.py — локальная страница с полями для ключей; без Python — файлом без полей)
             $skillDir = Join-Path $env:USERPROFILE '.agents\skills\kp-video'
             $appFile = Join-Path $kp 'app.html'
             if (Test-Path -LiteralPath (Join-Path $skillDir 'assets\app\index.html')) {
@@ -439,11 +439,11 @@ function Install-KpSkills {
                     if ($url) { $opened = $true } else { try { Start-Process $appFile; $opened = $true } catch {} }
                 }
                 if ($opened) {
-                    Say 'Дальше всё по шагам в приложении kp-video, оно открылось в браузере.'
-                    if ($url) { Say "  Ссылка (Ctrl + щелчок; работает, пока приложение открыто): $url" }
-                    Say '  Закрыли его? Напишите агенту: «открой приложение kp-video».'
+                    Say 'Дальше всё по шагам в студии «Контент стратег», она открылась в браузере.'
+                    if ($url) { Say "  Ссылка (Ctrl + щелчок; работает, пока студия открыта): $url" }
+                    Say '  Закрыли её? Напишите агенту: «открой студию контент стратег».'
                 } else {
-                    Say 'Дальше всё по шагам в приложении kp-video: напишите агенту «открой приложение kp-video».'
+                    Say 'Дальше всё по шагам в студии «Контент стратег»: напишите агенту «открой студию контент стратег».'
                 }
             }
         } else {

@@ -4,7 +4,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/nikita98/kp-skills/main/install.sh | bash
 # Переменные (для проверки и форков): KP_SKILLS_REPO (owner/repo), KP_SKILLS_REF (ветка), KP_SKILLS_ZIP (URL или
 # путь к zip), KP_SKILLS (имена скиллов через пробел), KP_NO_PROGRAMS=1 — только скилл, без программ,
-# KP_HOME — другая папка вместо ~/.kp-video, KP_NO_APP=1 — не открывать приложение kp-video в конце,
+# KP_HOME — другая папка вместо ~/.kp-video, KP_NO_APP=1 — не открывать студию kp-video в конце,
 # KP_UI=plain — без перерисовки строки (одна строка на шаг), KP_UI=tty — перерисовка даже при перенаправлении вывода,
 # KP_ASCII=1 — полоска из # и - вместо блоков.
 # Весь вывод внешних программ пишется в ~/.kp-video/install.log (перезаписывается при каждом запуске).
@@ -16,7 +16,7 @@ main() {
   set -euo pipefail
   local repo="${KP_SKILLS_REPO:-nikita98/kp-skills}" ref="${KP_SKILLS_REF:-main}"
   local zip="${KP_SKILLS_ZIP:-https://github.com/$repo/archive/refs/heads/$ref.zip}"
-  local skills="${KP_SKILLS:-kp-video}"
+  local skills="${KP_SKILLS:-kp-video kp-threads}"
   local os arch
   os=$(uname -s); arch=$(uname -m)
 
@@ -194,7 +194,7 @@ main() {
   install_uv() { curl -fsSL https://astral.sh/uv/install.sh | env UV_INSTALL_DIR="$bin" UV_NO_MODIFY_PATH=1 sh; }
   uv_python() { UV_PYTHON_INSTALL_DIR="$kp/python" UV_PYTHON_BIN_DIR="$bin" "$bin/uv" python install 3.12 --default "$@"; }
 
-  say "Устанавливаю kp-video и нужные программы. Это может занять до получаса, зависит от интернета."
+  say "Устанавливаю «Контент стратег» и нужные программы. Это может занять до получаса, зависит от интернета."
   say "Ничего нажимать не нужно, просто не закрывайте это окно."
   say ""
   log "Скиллы: $skills; архив: $zip; KP_HOME: $kp"
@@ -352,7 +352,7 @@ main() {
     say "Готово, всё установлено."
   fi
   if [ ${#found[@]} -gt 0 ]; then
-    # 5. Приложение: дальше пользователь идёт по нему (app.py — локальное приложение с полями для ключей; без Python — файлом без полей)
+    # 5. Студия, раздел «Гайд»: дальше пользователь идёт по нему (app.py — локальная страница с полями для ключей; без Python — файлом без полей)
     local skill_dir="$HOME/.agents/skills/kp-video" app_file="$kp/app.html" url="" opened=0
     if [ -f "$skill_dir/assets/app/index.html" ]; then
       mkdir -p "$kp" && cp "$skill_dir/assets/app/index.html" "$app_file"
@@ -364,11 +364,11 @@ main() {
         fi
       fi
       if [ "$opened" = 1 ]; then
-        say "Дальше всё по шагам в приложении kp-video, оно открылось в браузере."
-        if [ -n "$url" ]; then say "  Ссылка (Cmd + щелчок; работает, пока приложение открыто): $url"; fi
-        say "  Закрыли его? Напишите агенту: «открой приложение kp-video»."
+        say "Дальше всё по шагам в студии «Контент стратег», она открылась в браузере."
+        if [ -n "$url" ]; then say "  Ссылка (Cmd + щелчок; работает, пока студия открыта): $url"; fi
+        say "  Закрыли её? Напишите агенту: «открой студию контент стратег»."
       else
-        say "Дальше всё по шагам в приложении kp-video: напишите агенту «открой приложение kp-video»."
+        say "Дальше всё по шагам в студии «Контент стратег»: напишите агенту «открой студию контент стратег»."
       fi
     fi
   else

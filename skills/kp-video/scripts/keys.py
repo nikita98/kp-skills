@@ -45,9 +45,9 @@ KEYS = [
 ONE_OF = {"publish": ["BUFFER_API_KEY", "SMMBOX_API_KEY"]}  # a stage that needs any one of these keys
 NAMES = [k[0] for k in KEYS]
 STAGES = sorted({k[1] for k in KEYS})
-HEADER = ("# Ключи сервисов kp-video для всех проектов этого компьютера. Не отправляйте этот файл никому.\n"
+HEADER = ("# Ключи сервисов «Контент стратег» для всех проектов этого компьютера. Не отправляйте этот файл никому.\n"
           "# Вставьте ключ после знака = без пробелов и кавычек, сохраните файл (Ctrl+S) и напишите агенту «готово».\n"
-          "# Нужны ScrapeCreators (поиск конкурентов) и один из двух: Buffer или SmmBox (публикация). Где взять ключ — приложение kp-video, раздел «Подключения» (агенту: «открой приложение kp-video»).")
+          "# Нужны ScrapeCreators (поиск конкурентов) и один из двух: Buffer или SmmBox (публикация). Где взять ключ — студия «Контент стратег», раздел «Подключения» (агенту: «открой студию контент стратег»).")
 
 
 # ---------- where keys are ----------
@@ -198,7 +198,7 @@ def check(name: str, value: str) -> tuple[bool, str]:
             ours = [g for g in d.get("response") or [] if g.get("social") in ("io", "gg", "to")]
             return True, f"ключ SmmBox работает; страниц Instagram, YouTube, TikTok: {len(ours)}"
         if isinstance(d, dict) and d.get("success") is False:
-            return False, "SmmBox не принял ключ: проверьте ключ и тариф «Эксперт» (API есть с него)"
+            return False, "SmmBox не принял ключ: проверьте ключ и есть ли в вашем тарифе публикация через API"
     else:
         return False, "неизвестный ключ"
     if code in (401, 403):
@@ -297,8 +297,8 @@ def main() -> int:
                   + (f"  [{r['where']}]" if r["set"] else f"  → setup.md, «{r['setup_card']}»"))
         if missing_required:
             print("Не хватает: " + "; ".join(missing_required) + ". Подключить: python scripts/app.py --open --key "
-                  "<ИМЯ> — приложение откроется на карточке сервиса, пользователь вставит ключ, приложение проверит и сохранит его. "
-                  "Приложение не запустилось — python scripts/keys.py --open <ИМЯ> (Блокнот).")
+                  "<ИМЯ> — студия откроется на карточке сервиса, пользователь вставит ключ, студия проверит и сохранит его. "
+                  "Студия не запустилась — python scripts/keys.py --open <ИМЯ> (Блокнот).")
         if a.stage == "publish":
             print("Подключённые аккаунты — python scripts/publish.py status; порядок — references/stages/publish.md.")
     return 2 if missing_required else 0

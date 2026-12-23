@@ -1,7 +1,7 @@
 """Клиент SmmBox API v1 (Python 3.10+, только stdlib).
 
 Спецификация: https://smmbox.com/api/spec/openapi.yaml. Ключ — SMMBOX_API_KEY, создаётся
-в разделе «Публикация через API» (https://smmbox.com/tools/api/), API — с тарифа «Эксперт». На живом аккаунте
+в разделе «Публикация через API» (https://smmbox.com/tools/api/), API есть не во всех тарифах. На живом аккаунте
 не проверено: публичный выход TikTok, опция reels для Instagram и YouTube, часовой пояс поля date.
 """
 from __future__ import annotations
@@ -48,7 +48,7 @@ class SmmboxClient:
         except urllib.error.HTTPError as e:
             # Мутации не повторяем: потерянный ответ не должен давать дубль поста.
             if e.code == 401:
-                raise SmmboxError("SmmBox: ключ не принят (401) — проверьте ключ и тариф «Эксперт»") from None
+                raise SmmboxError("SmmBox: ключ не принят (401) — проверьте ключ и есть ли в вашем тарифе публикация через API") from None
             if e.code == 429:
                 raise SmmboxError("SmmBox: лимит запросов (429), повторите позже") from None
             body = e.read().decode("utf-8", "replace")
@@ -81,19 +81,19 @@ class SmmboxClient:
         rows = self.request("GET", "/groups") or []
         return [{**g, "platform": PLATFORM[g["social"]]} for g in rows if g.get("social") in PLATFORM]
 
-    def upload(self, path: Path) -> dict:
-        """POST /upload?type=video, multipart. Возвращает {url, width, height, duration, size, ext, ...}."""
+    def upload(self, path: Path, kind: str = "video") -> dict:
+        """POST /upload?type=video|photo, multipart. Возвращает {url, width, height, ...}, для видео ещё duration, size, ext."""
         path = Path(path)
         boundary = "kp" + uuid.uuid4().hex
-        mime = mimetypes.guess_type(path.name)[0] or "video/mp4"
+        mime = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
         name = urllib.parse.quote(path.name)
-        head = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"video{path.suffix}\"; "
+        head = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{kind}{path.suffix}\"; "
                 f"filename*=UTF-8''{name}\r\nContent-Type: {mime}\r\n\r\n").encode("utf-8")
         body = head + path.read_bytes() + f"\r\n--{boundary}--\r\n".encode()
-        res = self.request("POST", "/upload?type=video", body,
+        res = self.request("POST", f"/upload?type={kind}", body,
                            {"Content-Type": f"multipart/form-data; boundary={boundary}"}, timeout=900)
         if not isinstance(res, dict) or not res.get("url"):
-            raise SmmboxError("SmmBox: загрузка не вернула ссылку на видео")
+            raise SmmboxError("SmmBox: загрузка не вернула ссылку на файл")
         return res
 
     def create(self, group: dict, video: dict, cfg: dict, text: str, platform: str) -> dict:

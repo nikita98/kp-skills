@@ -5,10 +5,10 @@
   save(project, topic, rev, style)   validate and write the user's choice
 
 Files (all under <project>/, the renderer and shares.py read them):
-  user/brand.json   palette, fonts, font_files, kit.captions, kit.author_tag / transition / intro / outro (enabled),
-                    kit.avatar.layout, accent_approved, approved (date of the last "Save"); unknown fields are kept
-  user/user.md      lines "- Label: value" (tone, retention, who is on screen, avatar share, rhythm when no topic)
-  topics/<topic>/topic.md   the same kind of lines; overrides user.md; «Ритм монтажа» is written here
+  user/brand.json   palette, fonts, font_files, accent_approved, approved (date of the last choice), own (own colours
+                    and fonts while another set is in use); the rest (kit, logo, ids) belongs to the agent and is kept as it is
+  user/user.md      lines "- Label: value" (tone, retention, who is on screen)
+  topics/<topic>/topic.md   the same kind of lines; overrides user.md
   user/preferences.md       only read: the «## Правила» section
 Lines of user.md / topic.md are replaced in place or appended; everything else stays byte for byte (BOM, CRLF).
 Python 3.10+, stdlib only.
@@ -20,20 +20,19 @@ import json
 import os
 import re
 import threading
+import time
 from datetime import date
 from pathlib import Path
 
 LOCK = threading.Lock()
 ROLES = ("bg", "primary", "secondary", "light", "accent")
 FONT_ROLES = ("display", "hand", "body", "mono")
-LAYOUTS = ("full", "bottom", "circle", "card", "hidden")
-SIZES = (64, 76, 84, 96)
 FONT_TYPES = {".ttf": "font/ttf", ".otf": "font/otf", ".woff": "font/woff", ".woff2": "font/woff2"}
 HEX = re.compile(r"^#[0-9A-Fa-f]{6}$")
 TOPIC_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 
-L_TONE, L_RETENTION, L_RHYTHM = "Обращение", "Правила удержания", "Ритм монтажа"
-L_SHARE, L_WHO = "Аватар на экране", "Кто в кадре"
+L_TONE, L_RETENTION = "Обращение", "Правила удержания"
+L_WHO = "Кто в кадре"
 ABOUT = {"expert": "Эксперт", "want": "Хочу видеть в роликах", "avoid": "Не хочу видеть", "accounts": "Аккаунты",
          "channels": "Каналы публикации", "niche": "Ниша", "product": "Продукт", "audience": "Аудитория",
          "goal": "Цель роликов", "platforms": "Площадки", "cta": "CTA", "style_authors": "Авторы, стиль и монтаж",
@@ -43,19 +42,15 @@ PALETTES = [
     {"id": "wine", "name": "Бордо", "colors": {"bg": "#171315", "primary": "#450D20", "secondary": "#79253F", "light": "#F3E8DC", "accent": "#FF496C"}},
     {"id": "dark-plates", "name": "Тёмные плашки", "source": "https://www.tiktok.com/@ai_avtomaton/video/7664377190338891028",
      "colors": {"bg": "#121218", "primary": "#22282F", "secondary": "#2C343C", "light": "#FCFCFC", "accent": "#C0FC74"}},
-    {"id": "paper-marker", "name": "Бумага и маркер", "source": "https://www.tiktok.com/@alinaphotoai/video/7486796722090331398",
-     "colors": {"bg": "#E8E4DC", "primary": "#D6D1C7", "secondary": "#5A3214", "light": "#2E2820", "accent": "#3F9662"}},
+    {"id": "light", "name": "Светлая", "colors": {"bg": "#F4F0EC", "primary": "#FFFFFF", "secondary": "#F2C9D2", "light": "#1B1216", "accent": "#D6134F"}},
 ]
-# Cyrillic checked (references/stages/style.md, «Шрифты»).
+# Every set has its own character; Cyrillic and Remotion support checked (references/stages/style.md, «Шрифты»).
 FONT_PAIRS = [
-    {"id": "oswald", "name": "Oswald + Caveat", "fonts": {"display": "Oswald", "hand": "Caveat", "body": "Montserrat", "mono": "JetBrains Mono"}},
-    {"id": "montserrat", "name": "Montserrat + Caveat", "fonts": {"display": "Montserrat", "hand": "Caveat", "body": "Inter", "mono": "JetBrains Mono"}},
-    {"id": "unbounded", "name": "Unbounded + Marck Script", "fonts": {"display": "Unbounded", "hand": "Marck Script", "body": "Manrope", "mono": "JetBrains Mono"}},
-    {"id": "russo", "name": "Russo One + Bad Script", "fonts": {"display": "Russo One", "hand": "Bad Script", "body": "Golos Text", "mono": "IBM Plex Mono"}},
-    {"id": "yanone", "name": "Yanone Kaffeesatz + Neucha", "fonts": {"display": "Yanone Kaffeesatz", "hand": "Neucha", "body": "Onest", "mono": "JetBrains Mono"}},
-    {"id": "tiktok", "name": "TikTok Sans + Caveat", "fonts": {"display": "TikTok Sans", "hand": "Caveat", "body": "TikTok Sans", "mono": "JetBrains Mono"}},
-    {"id": "googlesans", "name": "Google Sans + Caveat", "fonts": {"display": "Google Sans", "hand": "Caveat", "body": "Google Sans", "mono": "JetBrains Mono"}},
-    {"id": "roboto", "name": "Roboto + Caveat", "fonts": {"display": "Roboto", "hand": "Caveat", "body": "Roboto", "mono": "Roboto Mono"}},
+    {"id": "oswald", "name": "Плакат", "fonts": {"display": "Oswald", "hand": "Caveat", "body": "Montserrat", "mono": "JetBrains Mono"}},
+    {"id": "playfair", "name": "Журнал", "fonts": {"display": "Playfair Display", "hand": "Great Vibes", "body": "Montserrat", "mono": "JetBrains Mono"}},
+    {"id": "shantell", "name": "Маркер", "fonts": {"display": "Shantell Sans", "hand": "Caveat", "body": "Nunito", "mono": "JetBrains Mono"}},
+    {"id": "tektur", "name": "Техно", "fonts": {"display": "Tektur", "hand": "JetBrains Mono", "body": "Golos Text", "mono": "JetBrains Mono"}},
+    {"id": "montserrat", "name": "Простой", "fonts": {"display": "Montserrat", "hand": "Neucha", "body": "Inter", "mono": "JetBrains Mono"}},
 ]
 for _p in PALETTES:
     _p["colors"] = {r: c.upper() for r, c in _p["colors"].items()}
@@ -93,7 +88,14 @@ def atomic_write(p: Path, data: bytes) -> None:
     tmp = p.with_name(f"{p.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     try:
         tmp.write_bytes(data)
-        tmp.replace(p)
+        for left in range(24, -1, -1):  # Windows refuses to replace a file while somebody reads it
+            try:
+                tmp.replace(p)
+                break
+            except PermissionError:
+                if not left:
+                    raise
+                time.sleep(0.02)
     finally:
         tmp.unlink(missing_ok=True)
 
@@ -172,7 +174,7 @@ def pick_topic(project: Path, remembered: str | None) -> str | None:
 
 def rev_of(choice: dict) -> str:
     """Hash of the choice itself: the agent may write other lines of user.md meanwhile, that is not a conflict."""
-    d = {k: v for k, v in choice.items() if k not in ("author_name", "author_role", "outro_title", "palette_id", "fonts_id")}
+    d = {k: v for k, v in choice.items() if k not in ("palette_id", "fonts_id")}
     return hashlib.sha256(json.dumps(d, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()[:16]
 
 
@@ -241,22 +243,41 @@ def brand_fonts(brand: dict) -> dict | None:
 
 
 def options(project: Path, topic: str | None, brand: dict) -> tuple[list, list]:
-    """Built-in and competitor palettes / font pairs; the current ones of brand.json come first when not among them."""
+    """Built-in and competitor palettes / font pairs. The person's own ones come first with the id "brand": those in use
+    or, after another choice, those remembered in brand.json "own"."""
     cp, cf = competitor_styles(project, topic)
     palettes = [dict(p) for p in PALETTES] + cp
     pairs = [dict(p) for p in FONT_PAIRS] + cf
-    bp = brand_palette(brand)
-    if bp and not any(p["colors"] == bp for p in palettes):
-        palettes.insert(0, {"id": "brand", "name": "Текущие", "colors": bp})
-    bf = brand_fonts(brand)
-    files = {r: font_file(project, rel).name for r, rel in sub(brand, "font_files").items()
-             if r in FONT_ROLES and font_file(project, rel)}
-    if bf and (files or not any(p["fonts"] == bf for p in pairs)):
-        pair = {"id": "brand", "name": "Текущие", "fonts": bf}
-        if files:
-            pair["files"] = files
-        pairs.insert(0, pair)
+    own = sub(brand, "own")
+    for src in (brand, own):
+        colors = brand_palette(src)
+        if colors and not any(p["colors"] == colors for p in palettes):
+            palettes.insert(0, {"id": "brand", "name": "Свои", "colors": colors})
+            break
+    for src in (brand, own):
+        fonts = brand_fonts(src)
+        files = {r: font_file(project, rel).name for r, rel in sub(src, "font_files").items()
+                 if r in FONT_ROLES and font_file(project, rel)}
+        if fonts and (files or not any(p["fonts"] == fonts for p in pairs)):
+            pairs.insert(0, {"id": "brand", "name": "Свои", "fonts": fonts, **({"files": files} if files else {})})
+            break
     return palettes, pairs
+
+
+def remember_own(brand: dict, palettes: list, pairs: list, s: dict) -> None:
+    """The page saves every click: trying another set must not lose the person's own colours and font files."""
+    own = dict(sub(brand, "own"))
+    if any(p["id"] == "brand" and p["colors"] == brand_palette(brand) for p in palettes):
+        own["palette"] = brand_palette(brand)
+    if any(p["id"] == "brand" and p["fonts"] == brand_fonts(brand) for p in pairs) and s["fonts_id"] != "brand":
+        own["fonts"] = brand_fonts(brand)
+        own["font_files"] = sub(brand, "font_files")
+    if s["fonts_id"] != "brand":
+        brand.pop("font_files", None)
+    elif not brand.get("font_files") and sub(own, "font_files"):
+        brand["font_files"] = own["font_files"]
+    if own:
+        brand["own"] = own
 
 
 # ---------- reading ----------
@@ -273,10 +294,6 @@ def read_rules(project: Path) -> list[str]:
     return out
 
 
-def is_int(v) -> bool:
-    return isinstance(v, int) and not isinstance(v, bool)
-
-
 def read_project(project: Path, topic: str | None) -> dict:
     brand = read_brand(project) or {}
     user_t = text_of(project / "user" / "user.md")
@@ -289,33 +306,18 @@ def read_project(project: Path, topic: str | None) -> dict:
     bp, bf = brand_palette(brand), brand_fonts(brand)
     pal = bp or PALETTES[0]["colors"]
     fonts = bf or FONT_PAIRS[0]["fonts"]
-    kit, cap = sub(brand, "kit"), sub(sub(brand, "kit"), "captions")
-    share_v, lay = val(L_SHARE), sub(kit, "avatar").get("layout")
-    layout = "hidden" if share_v and share_v.lower().startswith("нет") else lay if lay in LAYOUTS else "full"
-    m = re.match(r"\d+", share_v or "")
-    share = 0 if layout == "hidden" else min(60, max(1, int(m.group()))) if m else 30
-    size = cap.get("size")
-    tone, who, rhythm, ret = val(L_TONE), val(L_WHO), val(L_RHYTHM), val(L_RETENTION)
+    same = [p["id"] for p in pairs if p["fonts"] == fonts]  # an own set may differ from a built-in one only by its files
+    tone, who, ret = val(L_TONE), val(L_WHO), val(L_RETENTION)
     approved = brand.get("approved")
     style = {
         "palette_id": next((p["id"] for p in palettes if p["colors"] == pal), "wine") if bp else "wine",
         "palette": dict(pal),
-        "fonts_id": next((p["id"] for p in pairs if p["fonts"] == fonts), "oswald") if bf else "oswald",
+        "fonts_id": (same[0] if sub(brand, "font_files") else same[-1]) if bf and same else "oswald",
         "fonts": dict(fonts),
         "who": "self" if who and "своя" in who.lower() else "avatar",
-        "layout": layout, "share": share,
-        "captions": {"enabled": bool(cap.get("enabled", True)), "size": size if is_int(size) and 40 <= size <= 140 else 84,
-                     "mode": "word" if cap.get("combine_ms", 800) == 0 else "phrase",
-                     "uppercase": bool(cap.get("uppercase", True)),
-                     "highlight": cap["highlight"] != cap.get("color", "light") if "highlight" in cap else True},
-        "kit": {s: bool(sub(kit, s).get("enabled", s == "transition")) for s in ("author_tag", "transition", "intro", "outro")},
-        "rhythm": "быстрый" if rhythm and "быстр" in rhythm.lower() else "обычный",
         "retention": bool(ret and ret.lower().startswith("да")),
         "tone": "вы" if tone and re.search(r"(?<![а-яё])вы(?![а-яё])", tone.lower()) else "ты",
     }
-    for key, src in (("author_name", sub(kit, "author_tag").get("name")), ("author_role", sub(kit, "author_tag").get("role")),
-                     ("outro_title", sub(kit, "outro").get("title"))):
-        style[key] = src if isinstance(src, str) else ""
     about = {k: val(label) for k, label in ABOUT.items()}
     about["rules"] = read_rules(project)
     return {"rev": rev_of(style),
@@ -325,15 +327,11 @@ def read_project(project: Path, topic: str | None) -> dict:
 
 # ---------- writing ----------
 
-def check(s, cur_size) -> dict:
+def check(s) -> dict:
     """Strict validation of the STYLE posted by the page; returns a clean copy. ValueError(message in Russian)."""
     def need(ok: bool, what: str) -> None:
         if not ok:
             raise ValueError(f"неверное значение: {what}")
-
-    def flag(d, k: str, where: str) -> bool:
-        need(isinstance(d, dict) and isinstance(d.get(k), bool), f"{where}.{k}")
-        return d[k]
 
     need(isinstance(s, dict), "style")
     need(isinstance(s.get("palette_id"), str) and re.match(r"^[\w-]{1,32}$", s["palette_id"]), "palette_id")
@@ -341,27 +339,11 @@ def check(s, cur_size) -> dict:
     need(isinstance(s.get("fonts_id"), str) and re.match(r"^[\w-]{1,32}$", s["fonts_id"]), "fonts_id")
     need(isinstance(s.get("fonts"), dict) and all(valid_font(s["fonts"].get(r)) for r in FONT_ROLES), "fonts")
     need(s.get("who") in ("avatar", "self"), "who")
-    need(s.get("layout") in LAYOUTS, "layout")
-    need(is_int(s.get("share")) and 0 <= s["share"] <= 60, "share")
-    c = s.get("captions")
-    need(isinstance(c, dict), "captions")
-    need(is_int(c.get("size")) and (c["size"] in SIZES or (c["size"] == cur_size and 40 <= cur_size <= 140)), "captions.size")
-    need(c.get("mode") in ("phrase", "word"), "captions.mode")
-    k = s.get("kit")
-    out = {"palette_id": s["palette_id"], "palette": {r: s["palette"][r].upper() for r in ROLES},
-           "fonts_id": s["fonts_id"], "fonts": {r: s["fonts"][r] for r in FONT_ROLES}, "who": s["who"],
-           "layout": s["layout"], "share": s["share"],
-           "captions": {"enabled": flag(c, "enabled", "captions"), "size": c["size"], "mode": c["mode"],
-                        "uppercase": flag(c, "uppercase", "captions"), "highlight": flag(c, "highlight", "captions")},
-           "kit": {n: flag(k, n, "kit") for n in ("author_tag", "transition", "intro", "outro")}}
-    need(s.get("rhythm") in ("обычный", "быстрый"), "rhythm")
     need(s.get("tone") in ("ты", "вы"), "tone")
-    out["rhythm"], out["tone"], out["retention"] = s["rhythm"], s["tone"], flag(s, "retention", "style")
-    if out["layout"] == "hidden":
-        out["share"] = 0
-    elif out["who"] == "avatar":
-        need(out["share"] >= 1, "share (0 только без аватара)")
-    return out
+    need(isinstance(s.get("retention"), bool), "retention")
+    return {"palette_id": s["palette_id"], "palette": {r: s["palette"][r].upper() for r in ROLES},
+            "fonts_id": s["fonts_id"], "fonts": {r: s["fonts"][r] for r in FONT_ROLES},
+            **{k: s[k] for k in ("who", "tone", "retention")}}
 
 
 def save(project: Path, topic: str | None, rev, raw) -> dict:
@@ -371,7 +353,7 @@ def save(project: Path, topic: str | None, rev, raw) -> dict:
         brand = read_brand(project)
         if brand is None:
             raise ValueError("файл user/brand.json не читается: исправьте его и повторите")
-        s = check(raw, sub(sub(brand, "kit"), "captions").get("size"))
+        s = check(raw)
         if rev != read_project(project, topic)["rev"]:
             return {"ok": False, "conflict": True}
         palettes, pairs = options(project, topic, brand)
@@ -383,31 +365,14 @@ def save(project: Path, topic: str | None, rev, raw) -> dict:
         user = Doc(project / "user" / "user.md", f"# О пользователе: {project.name}\n")
         tdoc = Doc(project / "topics" / topic / "topic.md", f"# Тема: {topic}\n") if topic else None
 
+        remember_own(brand, palettes, pairs, s)
         brand["palette"], brand["accent_approved"], brand["fonts"] = s["palette"], True, s["fonts"]
-        if s["fonts_id"] != "brand":
-            brand.pop("font_files", None)
-
-        def section(parent: dict, key: str) -> dict:
-            if not isinstance(parent.get(key), dict):
-                parent[key] = {}
-            return parent[key]
-
-        kit = section(brand, "kit")
-        cap, c = section(kit, "captions"), s["captions"]
-        cap.update({"enabled": c["enabled"], "size": c["size"], "uppercase": c["uppercase"],
-                    "highlight": "accent" if c["highlight"] else cap.get("color", "light"),
-                    "combine_ms": 0 if c["mode"] == "word" else 800})
-        for name, on in s["kit"].items():
-            section(kit, name)["enabled"] = on
         brand["approved"] = today
 
         lines = [(L_WHO, "аватар" if s["who"] == "avatar" else "своя запись"), (L_TONE, f"на «{s['tone']}»"),
-                 (L_RETENTION, "да" if s["retention"] else "нет"), (L_RHYTHM, s["rhythm"])]
-        if s["who"] == "avatar":
-            section(kit, "avatar")["layout"] = s["layout"]
-            lines.append((L_SHARE, "нет, ролик без аватара" if s["layout"] == "hidden" else f"{s['share']}% экранного времени"))
+                 (L_RETENTION, "да" if s["retention"] else "нет")]
         for label, value in lines:
-            (tdoc if tdoc and (label == L_RHYTHM or tdoc.has(label)) else user).set(label, value)
+            (tdoc if tdoc and tdoc.has(label) else user).set(label, value)
         atomic_write(project / "user" / "brand.json", json.dumps(brand, ensure_ascii=False, indent=1).encode("utf-8"))
         user.save()
         if tdoc:

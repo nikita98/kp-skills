@@ -99,7 +99,7 @@ class BufferClient:
             if asset.get("status") == "ready":
                 return asset["id"]
             if asset.get("status") == "failed":
-                raise BufferError("Buffer: обработка видео завершилась ошибкой")
+                raise BufferError("Buffer: обработка файла завершилась ошибкой")
             time.sleep(delay)
             nodes = self.graphql("query($input: AssetsInput!) { assets(input:$input) "
                                  "{ edges { node { id status } } } }", {"input": {
@@ -109,7 +109,7 @@ class BufferClient:
             asset = nodes[0]["node"]
         if asset.get("status") == "ready":
             return asset["id"]
-        raise BufferError("Buffer: время ожидания обработки видео истекло")
+        raise BufferError("Buffer: время ожидания обработки файла истекло")
 
     def create(self, channel, asset_id, cfg, text):
         service = channel["service"]

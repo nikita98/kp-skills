@@ -277,7 +277,7 @@ def cmd_status(a) -> int:
     for name, (title, key_name, url) in SERVICES.items():
         if not key(key_name):
             print(f"  {title}: нет {key_name}" + (" — бесплатно до 3 каналов" if name == "buffer" else
-                                                   " — платный, много аккаунтов (тариф «Эксперт»)"))
+                                                   " — платный, много аккаунтов (нужен тариф с публикацией через API)"))
             continue
         try:
             accounts = Service(name).accounts()

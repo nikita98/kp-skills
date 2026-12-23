@@ -6,13 +6,15 @@ Licenses are not checked: that is on the user (references/rules.md).
 
 Photos
   python footage.py search-images --query "coca-cola can" [--limit 12] [--folder <video folder>]
-      free, no key: Openverse (Flickr and other open collections), Wikimedia Commons, Open Food Facts (packaging of
+      Pixabay first, if PIXABAY_API_KEY is set (free key; best for animals, people, everyday scenes); no key needed for
+      web image search (Bing results page: photos from any site, watermarked stock is left out; query in English),
+      Openverse (Flickr and other open collections), Wikimedia Commons, Open Food Facts (packaging of
       branded food and drinks). Candidates are printed and, with --folder, written to assets/footage_candidates.json;
-      look at them (preview URLs) and take the best: a clean shot of the thing, large, without foreign text.
+      with ffmpeg also assets/footage_sheet.jpg: all previews in one picture. Look at it and take the best: a clean shot of the thing, large, without foreign text.
   python footage.py image --folder <video folder> --url <image URL or page URL> [--name coca-cola-can] [--page <page>]
       download into assets/img/ and add to assets/assets.json (kind "photo"). A page URL (shop, brand site, article,
       Wikimedia file page) works too: the main picture of the page is taken (og:image and the like). Pictures under
-      700 px are refused (exit 3): too soft for a 1080x1920 frame.
+      700 px are refused (exit 3): too soft for a 1080x1920 frame; --min-size 600 is enough for a text post.
 
 Video fragments
   python footage.py find-videos --query "coca cola hilltop 1971 commercial" [--site youtube|dailymotion] [--limit 10]
@@ -46,11 +48,15 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+
+import shared
 
 UA = "kp-video-footage/1.1 (https://github.com/nikita98/kp-skills)"
 BROWSER_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -58,6 +64,8 @@ BROWSER_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHT
 HERE = Path(__file__).resolve().parent
 IMG_EXT = {"image/jpeg": ".jpg", "image/jpg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/gif": ".gif",
            "image/svg+xml": ".svg", "image/avif": ".avif"}
+WATERMARKED = re.compile(r"dreamstime|shutterstock|alamy|istock|gettyimages|depositphotos|123rf|vecteezy|freepik|"
+                         r"stock\.adobe|ftcdn|bigstock|pixtastock|cartoonstock|jukinmedia")
 LONG_S = 20 * 60  # longer sources are downloaded only with --long
 
 
@@ -81,7 +89,7 @@ def die(msg: str, code: int = 1) -> None:
 
 def get(url: str, timeout: int = 40, browser: bool = False) -> tuple[bytes, str, str]:
     """GET with two retries on 429/503 (Wikimedia limits shared IPs). Returns body, content type, final URL."""
-    headers = {"User-Agent": BROWSER_UA if browser else UA, "Accept": "*/*"}
+    headers = {"User-Agent": BROWSER_UA if browser else UA, "Accept": "*/*", "Accept-Language": "en-US,en;q=0.9"}
     for attempt in range(3):
         try:
             req = urllib.request.Request(web_url(url), headers=headers)
@@ -168,6 +176,37 @@ def add_record(folder: Path, rec: dict) -> dict:
 
 # ---------- photos ----------
 
+def search_pixabay(q: str, limit: int) -> list[dict]:
+    shared.load_keys()
+    key = os.environ.get("PIXABAY_API_KEY")
+    if not key:
+        return []
+    url = "https://pixabay.com/api/?" + urllib.parse.urlencode({
+        "key": key, "q": q[:100], "image_type": "photo", "safesearch": "true", "per_page": max(3, min(limit, 20))})
+    return [{"title": r.get("tags") or "", "url": r.get("largeImageURL"), "page": r.get("pageURL"),
+             "width": r.get("imageWidth"), "height": r.get("imageHeight"), "from": "pixabay",
+             "preview": r.get("webformatURL")} for r in get_json(url).get("hits", [])]
+
+
+def search_web(q: str, limit: int) -> list[dict]:
+    """Bing image results without a key. A layout change gives an empty list, not an error."""
+    ask = {"q": q, "first": 0, "count": 35, "mmasync": 1}
+    page = lambda p: re.findall(r'class="iusc"[^>]*? m="([^"]+)"', get(
+        "https://www.bing.com/images/async?" + urllib.parse.urlencode(p), browser=True)[0].decode("utf-8", "replace"))
+    cells = page({**ask, "qft": "+filterui:imagesize-large"})  # small files are useless for a post or a frame
+    if len(cells) < limit:
+        cells += page(ask)
+    out = []
+    for m in dict.fromkeys(cells):
+        r = json.loads(html.unescape(m))
+        page = r.get("purl") or r.get("murl") or ""
+        if r.get("murl") and not WATERMARKED.search(f"{r['murl']} {page}".lower()):
+            out.append({"title": r.get("t") or "", "url": r["murl"], "page": page, "width": None, "height": None,
+                        "from": "web/" + urllib.parse.urlsplit(page).netloc.removeprefix("www."),
+                        "preview": r.get("turl")})
+    return out[:limit]
+
+
 def search_openverse(q: str, limit: int) -> list[dict]:
     url = "https://api.openverse.org/v1/images/?" + urllib.parse.urlencode({"q": q, "page_size": min(limit, 20)})
     out = []
@@ -210,18 +249,46 @@ def search_off(q: str, limit: int) -> list[dict]:
     return out
 
 
+def preview_sheet(found: list[dict], dest: Path) -> Path | None:
+    """All previews in one picture, 5 in a row, in the order of the numbers; a missing one is an empty cell."""
+    if not found or not shutil.which("ffmpeg"):
+        return None
+    with tempfile.TemporaryDirectory() as tmp:
+        def load(i: int) -> list[str]:
+            try:
+                p = Path(tmp) / str(i)
+                p.write_bytes(get(found[i]["preview"], timeout=12, browser=True)[0])
+                if image_size(p):
+                    return ["-i", str(p)]
+            except (OSError, KeyError, TypeError, AttributeError):
+                pass
+            return ["-f", "lavfi", "-i", "color=white:s=240x200:d=1"]
+        with ThreadPoolExecutor(5) as ex:
+            inputs = [x for args in ex.map(load, range(len(found))) for x in args]
+        n = len(found)
+        graph = "".join(f"[{i}:v]trim=end_frame=1,scale=240:200:force_original_aspect_ratio=decrease,"
+                        f"pad=250:210:(ow-iw)/2:(oh-ih)/2:white,setsar=1,format=yuvj420p[v{i}];" for i in range(n))
+        graph += "".join(f"[v{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=0,tile=5x{-(-n // 5)}:color=white"
+        r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *inputs, "-filter_complex", graph,
+                            "-frames:v", "1", "-q:v", "3", str(dest)], capture_output=True)
+    return dest if r.returncode == 0 else None
+
+
 def cmd_search_images(a) -> int:
     found, notes = [], []
-    for name, fn in (("Openverse", search_openverse), ("Wikimedia Commons", search_commons),
-                     ("Open Food Facts", search_off)):
+    sources = (("Pixabay", search_pixabay), ("Поиск картинок", search_web), ("Openverse", search_openverse),
+               ("Wikimedia Commons", search_commons), ("Open Food Facts", search_off))
+    with ThreadPoolExecutor(5) as ex:
+        jobs = [(name, ex.submit(fn, q, a.limit)) for q in a.query for name, fn in sources]
+    for name, job in jobs:
         try:
-            found += fn(a.query, a.limit)
+            found += job.result()
         except urllib.error.HTTPError as e:
             notes.append(f"{name}: ответ {e.code}" + (" — лимит запросов с этого адреса исчерпан; бери другие источники"
                                                      if e.code == 429 else ""))
         except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
             notes.append(f"{name}: нет связи ({getattr(e, 'reason', e)})")
-    found = [f for f in found if f.get("url")][: a.limit * 3]
+    found = list({f["url"]: f for f in found if f.get("url")}.values())
     for i, f in enumerate(found, 1):
         f["n"] = i
         print(f"{i:>2}. {f.get('width') or '?'}×{f.get('height') or '?'}  {f['title'][:60]}  [{f['from']}]\n    {f['url']}")
@@ -233,8 +300,10 @@ def cmd_search_images(a) -> int:
     if a.folder:
         p = a.folder / "assets" / "footage_candidates.json"
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(json.dumps({"query": a.query, "items": found}, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+        p.write_text(json.dumps({"query": " | ".join(a.query), "items": found}, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
         print(f"Кандидаты: {p}")
+        if sheet := preview_sheet(found, p.with_name("footage_sheet.jpg")):
+            print(f"Все превью: {sheet} (по 5 в ряд, слева направо, номера по порядку)")
     return 0 if found else 2
 
 
@@ -314,9 +383,9 @@ def cmd_image(a) -> int:
             dest.unlink()
             dest = jpg
     size = image_size(dest)
-    if size and max(size) < 700:
+    if size and max(size) < a.min_size:
         dest.unlink()
-        die(f"картинка маленькая ({size[0]}×{size[1]}): в кадре 1080×1920 будет мыло. Возьми ссылку на сам файл "
+        die(f"картинка маленькая ({size[0]}×{size[1]}): нужно от {a.min_size} px, иначе будет мыло. Возьми ссылку на сам файл "
             "крупнее (на странице — открыть фото целиком) или другую картинку из search-images.", 3)
     rec = add_record(a.folder, {"file": dest.relative_to(a.folder).as_posix(), **rec0, "real": True,
                                 **({"width": size[0], "height": size[1]} if size else {})})
@@ -587,12 +656,14 @@ def main() -> int:
             pass
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    p = sub.add_parser("search-images", help="бесплатный поиск фото: Openverse и Wikimedia Commons")
-    p.add_argument("--query", required=True); p.add_argument("--limit", type=int, default=12)
+    p = sub.add_parser("search-images", help="бесплатный поиск фото: Pixabay (нужен ключ), поиск картинок в интернете, Openverse, Wikimedia Commons")
+    p.add_argument("--query", required=True, action="append", help="можно несколько раз: все запросы — в один лист")
+    p.add_argument("--limit", type=int, default=12, help="картинок на запрос с одного источника")
     p.add_argument("--folder", type=Path); p.set_defaults(fn=cmd_search_images)
     p = sub.add_parser("image", help="скачать картинку по ссылке на файл или на страницу в assets/img/")
     p.add_argument("--folder", required=True, type=Path); p.add_argument("--url", required=True)
     p.add_argument("--name"); p.add_argument("--page", help="страница, где нашли картинку (пишется в source)")
+    p.add_argument("--min-size", type=int, default=700, help="меньше по длинной стороне не брать (для поста хватает 600)")
     p.set_defaults(fn=cmd_image)
     p = sub.add_parser("find-videos", help="поиск роликов: YouTube (yt-dlp) или Dailymotion")
     p.add_argument("--query", required=True); p.add_argument("--limit", type=int, default=10)

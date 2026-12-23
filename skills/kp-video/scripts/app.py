@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""The kp-video app on this computer: a local page for connections (API keys), project style and the guide.
+"""The kp-video studio on this computer: a local page with the reels in work, ideas, the library, connections (API keys),
+project style and the guide.
 
-  python app.py --open [--tab connect|style|...] [--key NAME] [--project DIR [--topic NAME]]
+  python app.py --open [--tab videos|connect|...] [--key NAME] [--project DIR [--topic NAME]] [--reel DIR]
                                        start the server (if not running) and open the app in the default browser;
                                        with a page already open it shows the section there instead of a new tab;
+                                       --reel: folder of one reel, its page opens (project and topic come from the path);
                                        --new: always a new tab; --no-browser: only start and print the address;
                                        --url: print only the address (installers show it)
   python app.py --serve                run the server in the foreground (--open starts it detached)
@@ -13,23 +15,30 @@
 
 The page is assets/app/index.html (one self-contained file). It is also copied to ~/.kp-video/app.html so the user
 can open it as a file; opened as a file it shows Notepad instructions for keys instead of key fields.
-The server listens on 127.0.0.1 only, on a free port, with a one-time token in the page address; requests without
-the token, or with a foreign Host or Origin, are refused. A key sent from the page is checked with a free request
+The server listens on 127.0.0.1 only, with a secret token in the page address; requests without the token, or with a foreign Host or Origin, are refused. A key sent from the page is checked with a free request
 (keys.py) and saved to ~/.kp-video/keys.env; key values are never printed or sent back to the page.
 Projects: --project registers the folder in ~/.kp-video/projects.json; the page gets ids, never paths from the client.
-The server stops after IDLE_MIN minutes without requests (an open page counts). State: ~/.kp-video/app-server.json
-(port, token, pid, stamp of the code: a server running older code is restarted by --open).
+The server runs until the computer is turned off or --stop. The address (port and token) is made once and kept in
+~/.kp-video/app-address.json, so an open tab and a bookmark work again after a restart; delete the file for a new address.
+State: ~/.kp-video/app-server.json (port, token, pid, stamp of the code: a server running older code is restarted by --open).
 Python 3.10+, stdlib only.
 
 API (JSON, all behind the guards):
   GET  /api/ping                       {"ok": true}
   GET  /api/keys                       {"file", "keys": [{"name", "set", "where", "what"}]}
   POST /api/keys                       {name, value, force?}: check with a free request and save
-  GET  /api/events                     server-sent events; "go" {tab, key, project, topic}: show that section
-  POST /api/go                         {tab?, key?, project?, topic?} -> {"ok": true, "pages": <open pages>}
+  GET  /api/events                     server-sent events; "go" {tab, key, project, topic, reel}: show that section
+  POST /api/go                         {tab?, key?, project?, topic?, reel?} -> {"ok": true, "pages": <open pages>}
   GET  /api/projects                   {"projects": [{id, name, path, topic, topics}]}
-  GET  /api/project?id=&topic=         style, options, about, rev, approved (style.py); video: the reel worked on last
+  GET  /api/project?id=&topic=         style, options, about, rev, approved (style.py)
+  GET  /api/studio?id=                 topics, reels, ideas, refs, hooks of the project (studio.py)
+  GET  /api/analysis?id=&topic=&ref=   text of the analysis of a sample reel
+  GET  /api/media?id=&kind=&topic=&name=&file=   a video, sound or picture of a reel or a sample; byte ranges
   POST /api/style                      {id, topic, rev, style}: save; {"ok": false, "conflict": true} if rev is stale
+  POST /api/idea                       {id, topic, do: set|add|drop|undo, idea?, fields?: {status, feedback, title, hook, plot}}
+  POST /api/hook                       {id, topic, text, source?, liked}
+  POST /api/ref                        {id, topic, ref, favorite}
+  POST /api/folder                     {id, topic, reel}: open the folder of a reel in the file manager
   GET  /api/font?id=&role=             the project's own font file from brand.json
   POST /api/open                       {url}: open a page of a known service in the default browser (the page may sit in the
                                        agent's built-in browser, where signing in to a service does not work well)
@@ -42,6 +51,7 @@ import hmac
 import json
 import os
 import queue
+import random
 import re
 import secrets
 import select
@@ -61,26 +71,34 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from shared import kp_home  # noqa: E402
+import ideas  # noqa: E402
 import keys as kp_keys  # noqa: E402
+import progress  # noqa: E402
+import studio  # noqa: E402
 import style  # noqa: E402
 
 PAGE = Path(__file__).resolve().parent.parent / "assets" / "app" / "index.html"
-IDLE_MIN = 60
+PORTS = range(21000, 31000)  # below the ports systems give to programs by themselves: the kept one is rarely taken
 MAX_KEY_LEN = 400
 LIMIT_SMALL, LIMIT_STYLE, MAX_BODY = 4096, 64 * 1024, 1024 * 1024
 HEARTBEAT_S = 15
 # Sites the page may open in the default browser: the services of the keys, HeyGen, Telegram. A course link on another
 # site needs its host here too.
 OPEN_HOSTS = ("scrapecreators.com", "buffer.com", "smmbox.com", "heygen.com", "t.me", "telegram.me")
-TABS = {"start": "Старт", "connect": "Подключения", "about": "Обо мне", "style": "Стиль", "video": "Ролик", "help": "Помощь"}
+TABS = {"videos": "Ролики", "ideas": "Идеи", "library": "Библиотека", "analytics": "Аналитика", "connect": "Подключения", "about": "Обо мне",
+        "style": "Стиль", "start": "Старт", "how": "Как делается ролик", "help": "Помощь"}
 # One inline-script page; Google Fonts only; fonts of the project come from /api/font; no other network.
 CSP = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline' https://fonts.googleapis.com; "
-       "font-src 'self' https://fonts.gstatic.com data: blob:; img-src 'self' data: blob:; connect-src 'self'; "
+       "font-src 'self' https://fonts.gstatic.com data: blob:; img-src 'self' data: blob:; media-src 'self'; connect-src 'self'; "
        "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 
 
 def state_file() -> Path:
     return kp_home() / "app-server.json"
+
+
+def address_file() -> Path:
+    return kp_home() / "app-address.json"
 
 
 def projects_file() -> Path:
@@ -96,9 +114,9 @@ def copy_page() -> Path:
 
 
 def stamp() -> str:
-    """Version of the code the server runs: hash of this file, style.py, keys.py and the page."""
+    """Version of the code the server runs: hash of this file, the modules it uses and the page."""
     h = hashlib.sha256()
-    for f in (Path(__file__).resolve(), Path(style.__file__).resolve(), Path(kp_keys.__file__).resolve(), PAGE):
+    for f in (Path(__file__).resolve(), *(Path(m.__file__).resolve() for m in (style, studio, ideas, progress, kp_keys)), PAGE):
         try:
             h.update(f.read_bytes())
         except OSError:
@@ -186,51 +204,12 @@ def stale(st: dict | None, current: str) -> bool:
     return bool(st) and st.get("stamp") != current
 
 
-def script_hook(video: Path) -> str | None:
-    """The first phrase of the newest script version: the chosen hook or the first one offered; reads better than the folder name."""
-    def version(f: Path) -> int:
-        m = re.search(r"_v(\d+)$", f.stem)
-        return int(m.group(1)) if m else 0
-    for f in sorted((video / "script").glob("script_v*.json"), key=version, reverse=True):
-        try:
-            hooks = [h for h in json.loads(f.read_text(encoding="utf-8")).get("hooks") or [] if isinstance(h, dict) and isinstance(h.get("text"), str)]
-        except (OSError, ValueError, AttributeError):
-            continue
-        h = next((h for h in hooks if h.get("chosen")), hooks[0] if hooks else None)
-        if h:
-            text = re.sub(r"\{([^|{}]*)\|[^{}]*\}", r"\1", h["text"]).strip()  # pronunciation marks: keep what captions show
-            return text if len(text) <= 90 else text[:88].rstrip() + "…"
-    return None
-
-
-def last_video(project: Path, topic: str | None) -> dict | None:
-    """The reel whose progress.json changed last, in the topic or, without one, in any topic of the project."""
-    found = []
-    for t in ([topic] if topic else style.topics(project)):
-        for f in (project / "topics" / t / "videos").glob("*/progress.json"):
-            try:
-                found.append((f.stat().st_mtime, t, f))
-            except OSError:
-                pass
-    for mtime, t, f in sorted(found, reverse=True):
-        try:
-            prog = json.loads(f.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        slug = f.parent.name.split("_", 1)[-1].replace("-", " ")
-        hook = script_hook(f.parent)
-        points = {k: (v or {}).get("status", "pending") for k, v in (prog.get("checkpoints") or {}).items() if isinstance(k, str)}
-        return {"name": hook or slug, "topic": t, "stage": str(prog.get("stage", "")), "mode": prog.get("mode"), "points": points,
-                "changed": time.strftime("%Y-%m-%dT%H:%M", time.localtime(mtime))}
-    return None
-
-
-def page_url(st: dict, tab: str | None, key: str | None, project: str | None, topic: str | None) -> str:
+def page_url(st: dict, tab: str | None, key: str | None, project: str | None, topic: str | None, reel: str | None = None) -> str:
     q = {"t": st["token"]}
     for name, v in (("key", key), ("project", project), ("topic", topic)):
         if v:
             q[name] = v
-    return f"http://127.0.0.1:{st['port']}/?{urllib.parse.urlencode(q)}" + (f"#{tab}" if tab else "")
+    return f"http://127.0.0.1:{st['port']}/?{urllib.parse.urlencode(q)}" + (f"#videos/{topic}/{reel}" if reel else f"#{tab}" if tab else "")
 
 
 def start_detached() -> dict | None:
@@ -242,7 +221,8 @@ def start_detached() -> dict | None:
         kw["creationflags"] = 0x00000008 | 0x00000200 | 0x08000000  # DETACHED_PROCESS, NEW_PROCESS_GROUP, NO_WINDOW
     else:
         kw["start_new_session"] = True
-    subprocess.Popen(cmd, **kw)
+    # not the folder of the caller: Windows would not let the user rename or delete it while the server runs
+    subprocess.Popen(cmd, cwd=kp_home(), **kw)
     for _ in range(50):
         time.sleep(0.2)
         st = read_state()
@@ -272,10 +252,13 @@ class App(ThreadingHTTPServer):
     daemon_threads = True
     request_queue_size = 64  # with the default 5 Windows resets connections in a burst and the page thinks the app is closed
 
-    def __init__(self, token: str):
-        super().__init__(("127.0.0.1", 0), Handler)
+    # on Windows this option would let the server take a port another program listens on
+    allow_reuse_address = os.name != "nt"
+    allow_reuse_port = False
+
+    def __init__(self, token: str, port: int = 0):
+        super().__init__(("127.0.0.1", port), Handler)
         self.token = token
-        self.last = time.monotonic()
         self.lock = threading.Lock()
         self.clients: list[queue.Queue] = []
 
@@ -320,18 +303,18 @@ class Handler(BaseHTTPRequestHandler):
 
     def guard(self) -> bool:
         if not self.host_ok() or not self.token_ok():
-            self.json(403, {"error": "нет доступа: откройте приложение заново через агента"})
+            self.json(403, {"error": "нет доступа: откройте студию заново через агента"})
             return False
-        self.server.last = time.monotonic()
         return True
 
     # -- replies --
-    def head(self, code: int, ctype: str, length: int | None) -> None:
+    def head(self, code: int, ctype: str, length: int | None, extra: dict | None = None) -> None:
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         if length is not None:
             self.send_header("Content-Length", str(length))
-        self.send_header("Cache-Control", "no-store")
+        for name, value in {"Cache-Control": "no-store", **(extra or {})}.items():
+            self.send_header(name, value)
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Security-Policy", CSP)
@@ -340,6 +323,29 @@ class Handler(BaseHTTPRequestHandler):
     def send(self, code: int, body: bytes, ctype: str) -> None:
         self.head(code, ctype, len(body))
         self.wfile.write(body)
+
+    def send_file(self, f: Path, ctype: str) -> None:
+        """A file in parts: the browser asks for byte ranges to seek in a video."""
+        size = f.stat().st_size
+        m = re.match(r"^bytes=(\d*)-(\d*)$", self.headers.get("Range", ""))
+        start, end = 0, size - 1
+        if m and (m[1] or m[2]):
+            start = int(m[1]) if m[1] else max(0, size - int(m[2]))
+            end = min(end, int(m[2])) if m[1] and m[2] else end
+            if start > end:
+                self.head(416, ctype, 0, {"Content-Range": f"bytes */{size}"})
+                return
+        part = {"Content-Range": f"bytes {start}-{end}/{size}"} if m else {}
+        self.head(206 if part else 200, ctype, end - start + 1, {"Accept-Ranges": "bytes", "Cache-Control": "private, max-age=3600", **part})
+        try:
+            with f.open("rb") as src:
+                src.seek(start)
+                left = end - start + 1
+                while left > 0 and (data := src.read(min(left, 256 * 1024))):
+                    self.wfile.write(data)
+                    left -= len(data)
+        except ConnectionError:  # the page has stopped the video
+            self.close_connection = True
 
     def json(self, code: int, data: dict) -> None:
         self.send(code, json.dumps(data, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
@@ -384,7 +390,8 @@ class Handler(BaseHTTPRequestHandler):
         u = urllib.parse.urlsplit(self.path)
         q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
         routes = {"/api/ping": self.get_ping, "/api/keys": self.get_keys, "/api/events": self.get_events,
-                  "/api/projects": self.get_projects, "/api/project": self.get_project, "/api/font": self.get_font}
+                  "/api/projects": self.get_projects, "/api/project": self.get_project, "/api/font": self.get_font,
+                  "/api/studio": self.get_studio, "/api/analysis": self.get_analysis, "/api/media": self.get_media}
         if u.path in ("/", "/index.html"):
             fn = self.get_page
         elif u.path in routes:
@@ -398,7 +405,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         raw = self.read_body()
         path = urllib.parse.urlsplit(self.path).path
-        routes = {"/api/keys": (self.post_keys, LIMIT_SMALL), "/api/go": (self.post_go, LIMIT_SMALL), "/api/open": (self.post_open, LIMIT_SMALL), "/api/style": (self.post_style, LIMIT_STYLE)}
+        routes = {"/api/keys": (self.post_keys, LIMIT_SMALL), "/api/go": (self.post_go, LIMIT_SMALL), "/api/open": (self.post_open, LIMIT_SMALL), "/api/style": (self.post_style, LIMIT_STYLE),
+                  "/api/idea": (self.post_idea, LIMIT_STYLE), "/api/hook": (self.post_hook, LIMIT_SMALL), "/api/ref": (self.post_ref, LIMIT_SMALL),
+                  "/api/folder": (self.post_folder, LIMIT_SMALL)}
         if path not in routes:
             self.json(404, {"error": "нет такой страницы"})
         elif self.guard():
@@ -420,7 +429,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             self.send(200, PAGE.read_bytes(), "text/html; charset=utf-8")
         except OSError:
-            self.json(404, {"error": "нет файла приложения: переустановите скилл"})
+            self.json(404, {"error": "нет файла студии: переустановите скилл"})
 
     def get_ping(self, q) -> None:
         self.json(200, {"ok": True})
@@ -463,8 +472,28 @@ class Handler(BaseHTTPRequestHandler):
         topic = q.get("topic") or None
         p = self.project(q.get("id"), topic)
         if p:
-            self.json(200, {"id": project_id(p), "name": p.name, "topic": topic, **style.read_project(p, topic),
-                            "video": last_video(p, topic)})
+            self.json(200, {"id": project_id(p), "name": p.name, "topic": topic, **style.read_project(p, topic)})
+
+    def get_studio(self, q) -> None:
+        p = self.project(q.get("id"), None)
+        if p:
+            self.json(200, studio.read(p))
+
+    def get_analysis(self, q) -> None:
+        p = self.project(q.get("id"), None)
+        if p:
+            text = studio.analysis(p, q.get("topic"), q.get("ref"))
+            self.json(200 if text is not None else 404, {"text": text})
+
+    def get_media(self, q) -> None:
+        p = self.project(q.get("id"), None)
+        if not p:
+            return
+        f = studio.media(p, q.get("kind"), q.get("topic"), q.get("name"), q.get("file"))
+        if f:
+            self.send_file(f, studio.TYPES[f.suffix])
+        else:
+            self.json(404, {"error": "нет такого файла"})
 
     def get_font(self, q) -> None:
         p = self.project(q.get("id"), None)
@@ -472,7 +501,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         role = q.get("role")
         brand = style.read_brand(p) or {}
-        f = style.font_file(p, style.sub(brand, "font_files").get(role)) if role in style.FONT_ROLES else None
+        rel = style.sub(brand, "font_files").get(role) or style.sub(style.sub(brand, "own"), "font_files").get(role)
+        f = style.font_file(p, rel) if role in style.FONT_ROLES else None
         if not f:
             self.json(404, {"error": "нет такого шрифта"})
         else:
@@ -497,7 +527,7 @@ class Handler(BaseHTTPRequestHandler):
             self.json(200, {"ok": False, "msg": msg, "saved": False, "noNet": no_net})
 
     def post_go(self, data) -> None:
-        tab, key, pid, topic = (data.get(k) for k in ("tab", "key", "project", "topic"))
+        tab, key, pid, topic, reel = (data.get(k) for k in ("tab", "key", "project", "topic", "reel"))
         if tab is not None and tab not in TABS:
             raise ValueError("неизвестный раздел")
         if key is not None and key not in kp_keys.NAMES:
@@ -506,7 +536,9 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("неизвестный проект")
         if topic is not None and not (isinstance(topic, str) and style.TOPIC_RE.match(topic)):
             raise ValueError("неверная тема")
-        n = self.server.broadcast("go", {"tab": tab, "key": key, "project": pid, "topic": topic})
+        if reel is not None and not (pid and studio.folder(project_by_id(pid), "videos", topic, reel)):
+            raise ValueError("неизвестный ролик")
+        n = self.server.broadcast("go", {"tab": tab, "key": key, "project": pid, "topic": topic, "reel": reel})
         self.json(200, {"ok": True, "pages": n})
 
     def post_open(self, data) -> None:
@@ -514,7 +546,7 @@ class Handler(BaseHTTPRequestHandler):
         u = urllib.parse.urlsplit(url) if isinstance(url, str) and len(url) < 500 else None
         host = (u.hostname or "") if u else ""
         if not u or u.scheme != "https" or not any(host == h or host.endswith("." + h) for h in OPEN_HOSTS):
-            raise ValueError("этот адрес приложение не открывает")
+            raise ValueError("этот адрес студия не открывает")
         self.json(200, {"ok": bool(webbrowser.open(url))})
 
     def post_style(self, data) -> None:
@@ -522,6 +554,49 @@ class Handler(BaseHTTPRequestHandler):
         p = self.project(data.get("id"), topic)
         if p:
             self.json(200, style.save(p, topic, data.get("rev"), data.get("style")))
+
+    def mark(self, data, save) -> None:
+        """A mark of the user in a file of the topic; save(project, topic) writes it or raises ValueError."""
+        topic = data.get("topic")
+        if not topic:
+            raise ValueError("неверная тема")
+        p = self.project(data.get("id"), topic)
+        if p:
+            save(p, topic)
+            self.json(200, {"ok": True})
+
+    def post_idea(self, data) -> None:
+        """do: set (a mark or the text), add, drop, undo."""
+        do, idea, fields = data.get("do"), data.get("idea"), data.get("fields")
+        if do != "add" and (isinstance(idea, bool) or not isinstance(idea, (int, str))):
+            raise ValueError("неизвестная идея")
+        jobs = {"set": lambda p, t: studio.set_idea(p, t, idea, fields), "add": lambda p, t: studio.add_idea(p, t, fields),
+                "drop": lambda p, t: studio.drop_idea(p, t, idea), "undo": lambda p, t: studio.undo_idea(p, t, idea)}
+        if do not in jobs:
+            raise ValueError("неизвестное действие")
+        self.mark(data, jobs[do])
+
+    def post_hook(self, data) -> None:
+        self.mark(data, lambda p, t: studio.set_hook(p, t, data.get("text"), data.get("source"), data.get("liked")))
+
+    def post_ref(self, data) -> None:
+        self.mark(data, lambda p, t: studio.set_ref(p, t, data.get("ref"), data.get("favorite")))
+
+    def post_folder(self, data) -> None:
+        def show(p: Path, topic: str) -> None:
+            d = studio.folder(p, "videos", topic, data.get("reel"))
+            if not d:
+                raise ValueError("неизвестный ролик")
+            open_folder(d / "out" if (d / "out").is_dir() else d)
+        self.mark(data, show)
+
+
+def open_folder(d: Path) -> None:
+    if os.name == "nt":
+        os.startfile(d)  # type: ignore[attr-defined]
+    else:
+        subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", str(d)], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def key_list() -> list[dict]:
@@ -533,28 +608,45 @@ def key_list() -> list[dict]:
     return out
 
 
-def serve() -> int:
-    token = secrets.token_urlsafe(24)
-    srv = App(token)
-    st = {"port": srv.server_address[1], "token": token, "pid": os.getpid(), "stamp": stamp()}
-    f = state_file()
+def write_private(f: Path, data: dict) -> None:
     f.parent.mkdir(parents=True, exist_ok=True)
     tmp = f.with_name(f.name + ".tmp")
-    tmp.write_text(json.dumps(st), encoding="utf-8")
+    tmp.write_text(json.dumps(data), encoding="utf-8")
     if os.name != "nt":
         os.chmod(tmp, 0o600)
     tmp.replace(f)
 
-    def idle() -> None:
-        while True:
-            time.sleep(30)
-            if srv.clients:  # an open page is activity
-                srv.last = time.monotonic()
-            elif time.monotonic() - srv.last > IDLE_MIN * 60:
-                srv.shutdown()
-                return
 
-    threading.Thread(target=idle, daemon=True).start()
+def read_address() -> tuple[int | None, str]:
+    """The kept port and token; (None, a new token) when there is no usable file."""
+    try:
+        d = json.loads(address_file().read_text(encoding="utf-8-sig"))
+        port, token = d["port"], d["token"]
+        if type(port) is int and port in PORTS and isinstance(token, str) and len(token) >= 32:
+            return port, token
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return None, secrets.token_urlsafe(24)
+
+
+def make_server() -> App:
+    """The server on the kept address; with the port taken by another program - on a new one, which is kept from now on."""
+    kept, token = read_address()
+    for port in [kept] * (kept is not None) + [*random.sample(PORTS, 20), 0]:
+        try:
+            srv = App(token, port)
+        except OSError:
+            continue
+        if port != kept:
+            write_private(address_file(), {"port": srv.server_address[1], "token": token})
+        return srv
+    raise OSError("no free port")
+
+
+def serve() -> int:
+    srv = make_server()
+    write_private(state_file(), {"port": srv.server_address[1], "token": srv.token, "pid": os.getpid(), "stamp": stamp()})
+    f = state_file()
     try:
         srv.serve_forever()
     finally:
@@ -574,8 +666,13 @@ def fail(msg: str) -> int:
 
 def open_app(a) -> int:
     if not PAGE.is_file():
-        return fail(f"нет файла приложения {PAGE}: переустановите скилл")
-    pid = topic = None
+        return fail(f"нет файла студии {PAGE}: переустановите скилл")
+    pid = topic = reel = None
+    if a.reel:
+        d = Path(a.reel).expanduser().resolve()
+        if not (d / "progress.json").is_file() or len(d.parents) < 4 or d.parents[2].name != "topics":
+            return fail(f"это не папка ролика: {d}")
+        a.project, a.topic, reel = str(d.parents[3]), d.parents[1].name, d.name
     if a.topic and not a.project:
         return fail("--topic нужен вместе с --project")
     if a.topic and not style.TOPIC_RE.match(a.topic):
@@ -587,7 +684,7 @@ def open_app(a) -> int:
         pid, topic = remember(proj, a.topic)
         topic = topic if style.valid_topic(proj.resolve(), topic) else None
     file = copy_page()
-    tab = "connect" if a.key and not a.tab else a.tab
+    tab = "videos" if reel else "connect" if a.key and not a.tab else a.tab
 
     st = read_state()
     running = alive(st)
@@ -597,27 +694,27 @@ def open_app(a) -> int:
     if not running:
         st = start_detached()
     if not st:
-        print(f"Сервер приложения не запустился. Приложение без полей для ключей — файл {file}; ключи — python keys.py --open",
+        print(f"Сервер студии не запустился. Студия без полей для ключей — файл {file}; ключи — python keys.py --open",
               file=sys.stderr)
         if not a.no_browser and not a.url:  # installers open the file themselves
             webbrowser.open(file.as_uri())
         return 2
-    url = page_url(st, tab, a.key, pid, topic)
+    url = page_url(st, tab, a.key, pid, topic, reel)
     if running and not (a.new or a.url or a.no_browser):
         try:
-            pages = api(st, "/api/go", {"tab": tab, "key": a.key, "project": pid, "topic": topic}).get("pages", 0)
+            pages = api(st, "/api/go", {"tab": tab, "key": a.key, "project": pid, "topic": topic, "reel": reel}).get("pages", 0)
         except (urllib.error.URLError, OSError, ValueError):
             pages = 0
         if pages:
             shown = f", показал раздел «{TABS[tab]}»" if tab else ""
-            print(f"Приложение уже открыто в браузере{shown}. Если вкладку не найти, вот ссылка: {url}")
+            print(f"Студия уже открыта в браузере{shown}. Если вкладку не найти, вот ссылка: {url}")
             return 0
     opened = False if a.no_browser else webbrowser.open(url)
     if a.url:
         print(url)
         return 0
-    print(f"Приложение {'открыто в браузере' if opened else 'запущено'}: {url}")
-    print(f"Сервер закроется сам через {IDLE_MIN} мин без действий. Файл приложения без полей для ключей: {file}")
+    print(f"Студия {'открыта в браузере' if opened else 'запущена'}: {url}")
+    print(f"Адрес постоянный, студия работает до выключения компьютера. Файл студии без полей для ключей: {file}")
     return 0
 
 
@@ -629,17 +726,18 @@ def main() -> int:
             pass
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     g = ap.add_mutually_exclusive_group(required=True)
-    g.add_argument("--open", action="store_true", help="запустить приложение и открыть его в браузере")
-    g.add_argument("--serve", action="store_true", help="запустить сервер приложения здесь же")
-    g.add_argument("--stop", action="store_true", help="остановить сервер приложения")
-    g.add_argument("--status", action="store_true", help="запущено ли приложение")
+    g.add_argument("--open", action="store_true", help="запустить студию и открыть её в браузере")
+    g.add_argument("--serve", action="store_true", help="запустить сервер студии здесь же")
+    g.add_argument("--stop", action="store_true", help="остановить сервер студии")
+    g.add_argument("--status", action="store_true", help="запущена ли студия")
     g.add_argument("--copy", action="store_true", help="только скопировать страницу в ~/.kp-video/app.html")
-    ap.add_argument("--tab", choices=list(TABS), help="раздел приложения")
+    ap.add_argument("--tab", choices=list(TABS), help="раздел студии")
     ap.add_argument("--key", choices=kp_keys.NAMES, help="ключ, к которому прокрутить (раздел «Подключения»)")
-    ap.add_argument("--project", help="папка проекта: запомнить её и открыть в приложении")
+    ap.add_argument("--project", help="папка проекта: запомнить её и открыть в студии")
     ap.add_argument("--topic", help="тема проекта (имя папки в topics/); нужен --project")
+    ap.add_argument("--reel", help="папка ролика: открыть его страницу; проект и тема берутся из пути")
     ap.add_argument("--no-browser", action="store_true", help="с --open: только запустить и напечатать адрес")
-    ap.add_argument("--url", action="store_true", help="с --open: напечатать только адрес приложения")
+    ap.add_argument("--url", action="store_true", help="с --open: напечатать только адрес студии")
     ap.add_argument("--new", action="store_true", help="с --open: всегда открыть новую вкладку")
     a = ap.parse_args()
 
@@ -648,22 +746,22 @@ def main() -> int:
     if a.stop:
         st = read_state()
         if not alive(st):
-            print("Приложение не запущено.")
+            print("Студия не запущена.")
             return 0
         stop_server(st)
-        print("Приложение остановлено.")
+        print("Студия остановлена.")
         return 0
     if a.status:
         st = read_state()
         if alive(st):
-            print(f"Приложение запущено: порт {st['port']}.")
+            print(f"Студия запущена: порт {st['port']}.")
             return 0
-        print("Приложение не запущено.")
+        print("Студия не запущена.")
         return 1
     if a.copy:
         if not PAGE.is_file():
-            return fail(f"нет файла приложения {PAGE}: переустановите скилл")
-        print(f"Файл приложения: {copy_page()}")
+            return fail(f"нет файла студии {PAGE}: переустановите скилл")
+        print(f"Файл студии: {copy_page()}")
         return 0
     return open_app(a)
 

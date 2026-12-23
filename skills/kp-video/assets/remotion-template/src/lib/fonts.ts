@@ -70,10 +70,12 @@ export const loadFontFile = (name: string, file: string): Promise<string> => {
   return p;
 };
 
-const stackFor = (brand: Brand | undefined): FontStack => {
+// `families`: names the fonts are registered under; the package names a few differently from Google
+// ("M PLUS Rounded 1c" is "M PLUS Rounded Onec"), so the name from brand.json is not enough.
+const stackFor = (families: Partial<Record<FontRole, string>>): FontStack => {
   const out = {} as FontStack;
   for (const role of Object.keys(FALLBACK) as FontRole[]) {
-    const name = brand?.fonts?.[role];
+    const name = families[role];
     out[role] = name ? `"${name}", ${FALLBACK[role]}` : FALLBACK[role];
   }
   return out;
@@ -82,27 +84,28 @@ const stackFor = (brand: Brand | undefined): FontStack => {
 // Blocks rendering until all brand fonts are loaded; returns CSS font-family stacks, null while loading
 // (text is measured during render, so nothing may be mounted with a fallback font).
 export const useBrandFonts = (brand: Brand | undefined): FontStack | null => {
-  const [ready, setReady] = useState(false);
+  const [stack, setStack] = useState<FontStack | null>(null);
   const [handle] = useState(() => delayRender('Loading brand fonts', {timeoutInMilliseconds: 60000}));
   useEffect(() => {
     if (!brand) {
-      setReady(true);
+      setStack(stackFor({}));
       return;
     }
     const jobs = (Object.keys(FALLBACK) as FontRole[])
       .filter((role) => brand.fonts?.[role])
-      .map((role) =>
-        brand.font_files?.[role]
+      .map(async (role) => [
+        role,
+        await (brand.font_files?.[role]
           ? loadFontFile(brand.fonts[role], brand.font_files[role] as string)
-          : loadGoogleFont(brand.fonts[role], brand.font_weights?.[role] ?? DEFAULT_WEIGHTS[role]),
-      );
+          : loadGoogleFont(brand.fonts[role], brand.font_weights?.[role] ?? DEFAULT_WEIGHTS[role])),
+      ] as const);
     Promise.all(jobs)
-      .then(() => setReady(true))
+      .then((loaded) => setStack(stackFor(Object.fromEntries(loaded))))
       .catch((err) => cancelRender(err));
   }, [brand]);
   // Released after the tree with the loaded fonts is mounted.
   useEffect(() => {
-    if (ready) continueRender(handle);
-  }, [ready, handle]);
-  return ready ? stackFor(brand) : null;
+    if (stack) continueRender(handle);
+  }, [stack, handle]);
+  return stack;
 };
