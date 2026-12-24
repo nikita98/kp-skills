@@ -35,6 +35,7 @@ from shared import load_keys  # noqa: E402
 from smmbox_api import SmmboxClient, SmmboxError, SmmboxUnknown  # noqa: E402
 
 KINDS = ("жалоба", "мнение", "случай", "фото", "вопрос", "шутка", "совет")
+EMOJI = re.compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\u2B50]")
 LIMIT = 500  # code points, as Buffer counts Threads: developers.buffer.com/guides/character-limits
 IMAGES = {".jpg", ".jpeg", ".png", ".webp"}
 SERVICES = {"buffer": ("Buffer", "BUFFER_API_KEY", "https://publish.buffer.com"),
@@ -183,6 +184,11 @@ def asks(text: str) -> bool:
     return bool(re.search(r"\?[?!)(\s]*$", re.sub(r"[^\w?!.,:;…)(]+$", "", text)))
 
 
+def smiles(text: str) -> bool:
+    """An emoji or a lone «)»; ordinary (brackets) and «1)» do not count."""
+    return bool(EMOJI.search(text) or re.search(r"(?<!\d)\)", re.sub(r"\([^()]*\)", "", text)))
+
+
 def polish(posts: list[dict]) -> list[str]:
     """Hints on what gives machine texts away (references/posts.md). They do not block: the agent decides."""
     out, n = [], len(posts)
@@ -203,6 +209,13 @@ def polish(posts: list[dict]) -> list[str]:
     size = sorted(len(t) for t in texts.values())
     if n >= 4 and size[-1] < 2 * size[0]:
         out.append(f"все посты почти одной длины: {size[0]}–{size[-1]} знаков")
+    short, long = sum(x <= 60 for x in size), [i for i, t in texts.items() if len(t) > 150]
+    if n >= 4 and short < n // 3:
+        out.append(f"коротких, до 60 знаков, {short} из {n}: у живых около трети")
+    if n >= 4 and len(long) > -(-n // 4):
+        out.append(f"длиннее 150 знаков {len(long)} из {n}, у живых около четверти: {', '.join(long)}")
+    if n >= 4 and not any(map(smiles, texts.values())):
+        out.append("ни одного эмодзи или «)»: у живых — в каждом третьем посте")
     first: dict = {}
     for i, t in texts.items():
         if w := re.findall(r"\w+", t.lower())[:2]:

@@ -4,7 +4,7 @@ description: "Текстовые посты эксперта для Threads: и�
 license: Proprietary
 compatibility: ИИ-агент с доступом к файлам и командной строке (Claude Code, Codex, OpenCode и др.), Python 3.10+. Нужен скилл kp-video в соседней папке — отсюда поиск, расшифровка видео и ключи. Ключи — ScrapeCreators для поиска идей, Buffer (бесплатно, до 3 каналов) или SmmBox (платно) для публикации; без ключей можно писать посты по своей теме или видео.
 metadata:
-  version: "1.2.0"
+  version: "1.3.0"
 ---
 # kp-threads — текстовые посты для Threads
 
