@@ -34,6 +34,7 @@ from buffer_api import BufferClient, BufferError, BufferUnknown  # noqa: E402
 from shared import load_keys  # noqa: E402
 from smmbox_api import SmmboxClient, SmmboxError, SmmboxUnknown  # noqa: E402
 
+KINDS = ("жалоба", "мнение", "случай", "фото", "вопрос", "шутка", "совет")
 LIMIT = 500  # code points, as Buffer counts Threads: developers.buffer.com/guides/character-limits
 IMAGES = {".jpg", ".jpeg", ".png", ".webp"}
 SERVICES = {"buffer": ("Buffer", "BUFFER_API_KEY", "https://publish.buffer.com"),
@@ -173,6 +174,43 @@ def show_text(post: dict) -> str:
     return "\n".join(blocks)
 
 
+def invented(post: dict) -> str:
+    """The author must know what was made up for them before saying «да»."""
+    return "".join(f"  придумано: {x}\n" for x in post.get("invented") or [])
+
+
+def asks(text: str) -> bool:
+    return bool(re.search(r"\?[?!)(\s]*$", re.sub(r"[^\w?!.,:;…)(]+$", "", text)))
+
+
+def polish(posts: list[dict]) -> list[str]:
+    """Hints on what gives machine texts away (references/posts.md). They do not block: the agent decides."""
+    out, n = [], len(posts)
+    texts = {p["id"]: "\n".join(x.get("text") or "" for x in p.get("parts") or []).strip() for p in posts}
+    if dash := [i for i, t in texts.items() if "—" in t]:
+        out.append(f"длинное тире: {', '.join(dash)}")
+    if raw := [p["id"] for p in posts if p.get("kind") == "совет" and not p.get("facts")]:
+        out.append(f"совет без источника в facts: {', '.join(raw)}")
+    if n < 2:
+        return out
+    if odd := [p["id"] for p in posts if p.get("kind") not in KINDS]:
+        out.append(f"вид (kind) не указан или незнаком: {', '.join(odd)}")
+    ask, jokes = [i for i, t in texts.items() if asks(t)], [p["id"] for p in posts if p.get("kind") == "шутка"]
+    if len(ask) > max(1, n // 7):
+        out.append(f"кончаются вопросом {len(ask)} из {n}: {', '.join(ask)}")
+    if len(jokes) > max(1, 2 * n // 7):
+        out.append(f"шуток {len(jokes)} из {n}: {', '.join(jokes)}")
+    size = sorted(len(t) for t in texts.values())
+    if n >= 4 and size[-1] < 2 * size[0]:
+        out.append(f"все посты почти одной длины: {size[0]}–{size[-1]} знаков")
+    first: dict = {}
+    for i, t in texts.items():
+        if w := re.findall(r"\w+", t.lower())[:2]:
+            first.setdefault(" ".join(w), []).append(i)
+    out += [f"одинаковое начало «{w}»: {', '.join(ids)}" for w, ids in first.items() if len(ids) > 1]
+    return out
+
+
 # ---------- services ----------
 class Buffer:
     name = "buffer"
@@ -300,13 +338,18 @@ def cmd_show(a) -> int:
     for p in data["posts"]:
         probs = problems(p, folder)
         old = None if probs else earlier(p, content_sha(p, folder), folder)
-        print(f"\n{p['id']}" + (f" · тема «{p['topic']}»" if p.get("topic") else "")
+        print(f"\n{p['id']}" + (f" · {p['kind']}" if p.get("kind") else "") + (f" · тема «{p['topic']}»" if p.get("topic") else "")
               + (f" · {old['status']} {old.get('url', '')}".rstrip() + (" (в другой редакции)" if old["edited"] else "") if old else ""))
         if p.get("parts"):
             print(show_text(p))
+        print(invented(p), end="")
+        for r in p.get("rejected") or []:
+            print(f"  забраковано: {r.get('was')}\n    почему: {r.get('why')}\n    стало: {r.get('now')}")
         for x in probs:
             print(f"  исправить: {x}")
         bad += bool(probs)
+    hints = polish(data["posts"])
+    print(("\n" if hints else "") + "\n".join(f"заметка: {x}" for x in hints), end="\n" if hints else "")
     return 3 if bad else 0
 
 
@@ -365,6 +408,7 @@ def cmd_post(a) -> int:
         print(f"\n{p['id']} · выйдет: {when(at)}" + (f" · тема «{p['topic']}»" if p.get("topic") else ""))
         if not a.go:  # shown and approved already
             print(show_text(p))
+            print(invented(p), end="")
             for n in svc.notes(p):
                 print(f"  заметка: {n}")
         ready.append((p, at, sha))
