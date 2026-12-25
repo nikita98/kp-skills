@@ -114,7 +114,7 @@ def load_keys(project: Path | str | None = None, extra: Path | str | None = None
 
 
 COURSE_KEY = "kpc_"  # key from the course's Telegram bot: ScrapeCreators through the course server
-COURSE_URL = ""  # address of that server; KP_CREDITS_URL (environment or keys.env) overrides it
+COURSE_URL = "https://35-211-6-153.sslip.io"  # address of that server; KP_CREDITS_URL (environment or keys.env) overrides it
 
 
 def scrapecreators_base(key: str) -> str:
