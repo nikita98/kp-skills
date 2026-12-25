@@ -26,6 +26,7 @@ Python 3.10+, stdlib only.
 API (JSON, all behind the guards):
   GET  /api/ping                       {"ok": true}
   GET  /api/keys                       {"file", "keys": [{"name", "set", "where", "what"}]}
+  GET  /api/credits                    {"credits": {"left", "spent"} | null}: the competitor search key
   POST /api/keys                       {name, value, force?}: check with a free request and save
   GET  /api/events                     server-sent events; "go" {tab, key, project, topic, reel}: show that section
   POST /api/go                         {tab?, key?, project?, topic?, reel?} -> {"ok": true, "pages": <open pages>}
@@ -84,7 +85,7 @@ LIMIT_SMALL, LIMIT_STYLE, MAX_BODY = 4096, 64 * 1024, 1024 * 1024
 HEARTBEAT_S = 15
 # Sites the page may open in the default browser: the services of the keys, HeyGen, Telegram. A course link on another
 # site needs its host here too.
-OPEN_HOSTS = ("scrapecreators.com", "buffer.com", "smmbox.com", "heygen.com", "t.me", "telegram.me")
+OPEN_HOSTS = ("buffer.com", "smmbox.com", "heygen.com", "t.me", "telegram.me")
 TABS = {"videos": "Ролики", "ideas": "Идеи", "library": "Библиотека", "analytics": "Аналитика", "connect": "Подключения", "about": "Обо мне",
         "style": "Стиль", "start": "Старт", "how": "Как делается ролик", "help": "Помощь"}
 # One inline-script page; Google Fonts only; fonts of the project come from /api/font; no other network.
@@ -389,7 +390,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         u = urllib.parse.urlsplit(self.path)
         q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
-        routes = {"/api/ping": self.get_ping, "/api/keys": self.get_keys, "/api/events": self.get_events,
+        routes = {"/api/ping": self.get_ping, "/api/keys": self.get_keys, "/api/credits": self.get_credits, "/api/events": self.get_events,
                   "/api/projects": self.get_projects, "/api/project": self.get_project, "/api/font": self.get_font,
                   "/api/studio": self.get_studio, "/api/analysis": self.get_analysis, "/api/media": self.get_media}
         if u.path in ("/", "/index.html"):
@@ -436,6 +437,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def get_keys(self, q) -> None:
         self.json(200, {"file": str(kp_keys.keys_file()), "keys": key_list()})
+
+    def get_credits(self, q) -> None:
+        self.json(200, {"credits": kp_keys.search_credits()})
 
     def get_events(self, q) -> None:
         srv, mine = self.server, queue.Queue()

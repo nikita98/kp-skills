@@ -113,14 +113,16 @@ def load_keys(project: Path | str | None = None, extra: Path | str | None = None
             os.environ.setdefault(k, v)
 
 
-COURSE_KEY = "kpc_"  # key from the course's Telegram bot: ScrapeCreators through the course server
+SEARCH_KEY = "KP_SEARCH_KEY"  # name of the competitor search key in keys.env and in the environment
+COURSE_KEY = "kpc_"  # the key is given out in the course and starts with this; requests go to the course server
+BOT_URL = "https://t.me/content_strateg_victoria_bot"  # the course bot: credits are topped up there
 COURSE_URL = "https://35-211-6-153.sslip.io"  # address of that server; KP_CREDITS_URL (environment or keys.env) overrides it
 
 
-def scrapecreators_base(key: str) -> str:
-    """Where requests with this key go. Empty string: a course key, but the server address is not set."""
+def search_base(key: str) -> str:
+    """Where search requests with this key go. Empty string: not a course key, it must not be sent anywhere."""
     if not key.startswith(COURSE_KEY):
-        return "https://api.scrapecreators.com"
+        return ""
     return (os.environ.get("KP_CREDITS_URL") or read_keys().get("KP_CREDITS_URL") or COURSE_URL).rstrip("/")
 
 

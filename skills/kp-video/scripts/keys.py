@@ -11,7 +11,7 @@ Values are never printed.
   python keys.py --save NAME < key.txt               when the user sent a key in the chat: the value is read from
                                                      stdin, never from the command line
 
-Needed: ScrapeCreators for research and one of Buffer or SmmBox for publishing. HeyGen needs no key:
+Needed: the competitor search key (given out in the course) and one of Buffer or SmmBox for publishing. HeyGen needs no key:
 voice and avatar go through the HeyGen connector. Lookup order: shared.key_files (environment first).
 Python 3.10+, stdlib only.
 """
@@ -28,14 +28,14 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from shared import key_files, keys_file, read_keys, scrapecreators_base  # noqa: E402
+from shared import BOT_URL, SEARCH_KEY, key_files, keys_file, read_keys, search_base  # noqa: E402
 
 UA = "kp-video-keys/1.0"
 
 # name, stage, what it gives, card in setup.md, hint line in keys.env
 KEYS = [
-    ("SCRAPECREATORS_API_KEY", "research", "поиск конкурентов и их роликов с просмотрами и датами", "ScrapeCreators",
-     "ScrapeCreators: поиск конкурентов в Instagram, TikTok, YouTube: https://app.scrapecreators.com"),
+    (SEARCH_KEY, "research", "поиск конкурентов и их роликов с просмотрами и датами", "Ключ для поиска конкурентов",
+     f"Ключ для поиска конкурентов в Instagram, TikTok, YouTube: выдаётся в курсе, начинается с kpc_. Пополнить: {BOT_URL}"),
     # publishing: one of the two services, by the number of accounts (references/stages/publish.md)
     ("BUFFER_API_KEY", "publish", "публикация в Reels, Shorts, TikTok бесплатно (до 3 каналов)", "Публикация: Buffer",
      "Buffer: публикация бесплатно, до 3 каналов: https://publish.buffer.com/settings/api"),
@@ -47,7 +47,7 @@ NAMES = [k[0] for k in KEYS]
 STAGES = sorted({k[1] for k in KEYS})
 HEADER = ("# Ключи сервисов «Контент стратег» для всех проектов этого компьютера. Не отправляйте этот файл никому.\n"
           "# Вставьте ключ после знака = без пробелов и кавычек, сохраните файл (Ctrl+S) и напишите агенту «готово».\n"
-          "# Нужны ScrapeCreators (поиск конкурентов) и один из двух: Buffer или SmmBox (публикация). Где взять ключ — студия «Контент стратег», раздел «Подключения» (агенту: «открой студию контент стратег»).")
+          "# Нужны ключ для поиска конкурентов и один из двух: Buffer или SmmBox (публикация). Где взять ключ — студия «Контент стратег», раздел «Подключения» (агенту: «открой студию контент стратег»).")
 
 
 # ---------- where keys are ----------
@@ -185,13 +185,13 @@ def check(name: str, value: str) -> tuple[bool, str]:
             if not d.get("errors") and isinstance((d.get("data") or {}).get("account"), dict):
                 return True, "ключ Buffer работает; права загрузки проверяются при публикации"
             return False, "Buffer не подтвердил доступ к аккаунту: проверьте права ключа"
-    elif name == "SCRAPECREATORS_API_KEY":
-        base = scrapecreators_base(value)
+    elif name == SEARCH_KEY:
+        base = search_base(value)
         if not base:
-            return False, "ключ из бота курса, но адрес сервера курса не задан (KP_CREDITS_URL)"
+            return False, "это другой ключ: ключ для поиска конкурентов выдаётся в курсе и начинается с kpc_"
         code, d = get_json(base + "/v1/account/credit-balance", {"x-api-key": value})
         if code == 200 and isinstance(d, dict):
-            return True, f"ключ работает; кредитов: {d.get('creditCount')}"
+            return True, f"ключ работает; осталось кредитов: {d.get('creditCount')}, потрачено: {d.get('creditsSpent', 0)}"
     elif name == "SMMBOX_API_KEY":
         code, d = get_json("https://smmbox.com/api/v1/groups", {"Authorization": f"Bearer {value}"})
         if code == 200 and isinstance(d, dict) and d.get("success"):
@@ -206,6 +206,18 @@ def check(name: str, value: str) -> tuple[bool, str]:
     if code == 0:
         return False, f"нет связи с сервисом: {d}"
     return False, f"ответ сервиса {code}: {str(d)[:150]}"
+
+
+def search_credits() -> dict | None:
+    """Credits left and spent on the search key; None without a key or an answer. Free."""
+    value, _ = current(SEARCH_KEY)
+    base = search_base(value) if value else ""
+    if not base:
+        return None
+    code, d = get_json(base + "/v1/account/credit-balance", {"x-api-key": value})
+    if code != 200 or not isinstance(d, dict) or not isinstance(d.get("creditCount"), int):
+        return None
+    return {"left": d["creditCount"], "spent": d.get("creditsSpent") or 0}
 
 
 def check_all() -> int:

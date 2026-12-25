@@ -8,7 +8,8 @@
   python search_threads.py top --in R/threads_search.json --in R/threads_accounts.json --out R/threads_top.md
   python search_threads.py post --url https://www.threads.com/@name/post/CODE
 
-Data: ScrapeCreators through competitors.py of kp-video (same key, same 72 h cache), 1 credit per request.
+Data: competitors.py of kp-video (same search key, same 72 h cache), usually 1 credit per request; what a run
+spent is printed at the end: "credits: spent N, left M".
 search: 1-2 words, about 20 posts per query (longer phrases come back empty); account-posts: the last 15-30 posts.
 Neither has views, `post` does.
 Reactions = likes + replies + reposts + quotes. Outlier = reactions >= the median of the account's own posts (at least 1)

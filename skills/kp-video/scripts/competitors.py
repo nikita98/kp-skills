@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 """Competitor research for short vertical video (Instagram Reels, TikTok, YouTube Shorts).
 
-Data: ScrapeCreators REST API (Instagram, TikTok, YouTube), header x-api-key, 1 credit per request.
-Key: SCRAPECREATORS_API_KEY (environment, --env file, .env of the current folder or ~/.kp-video/keys.env).
-A key from the course bot (kpc_...) goes through the course server (shared.py, KP_CREDITS_URL).
-Keys are never printed or written.
+Data: the course search server (Instagram, TikTok, YouTube), header x-api-key, usually 1 credit per request.
+Key: KP_SEARCH_KEY, kpc_... given out in the course (environment, --env file, .env of the current folder or ~/.kp-video/keys.env).
+Keys are never printed or written. Every run that spent credits says so: "credits: spent N, left M" in stderr and
+credits_spent, credits_left in the JSON. Tell the user (references/rules.md, "Ключи").
 
-Cache: answers are kept in ~/.kp-video/cache/scrapecreators/ for --cache-hours (default 72, 0 = off): the same
+Cache: answers are kept in ~/.kp-video/cache/search/ for --cache-hours (default 72, 0 = off): the same
 request again costs no credit. --refresh (before the subcommand) asks again. The balance (credits) is never cached.
 
 Subcommands (all print JSON to stdout, or to --out):
-  credits                      remaining credits
+  credits                      credits left and spent on this key
   search-accounts              find accounts by keyword          (1 request per call)
   search-videos                find videos by keyword, with views (1 request per call)
   similar                      snowball: accounts close to the given ones, Instagram and TikTok (1 request per handle)
@@ -34,6 +34,7 @@ Instagram: the direct file link that comes with search-videos / account-videos (
 free. "IP address is blocked" (TikTok from RU) -> the user needs a VPN.
 """
 import argparse
+import atexit
 import subprocess
 import datetime as dt
 import glob
@@ -90,21 +91,34 @@ def http_get(url, headers, timeout=90):
 CACHE_HOURS = 72.0  # --cache-hours
 REFRESH = False  # --refresh
 CACHE_HITS = 0
+SPENT = []  # credits_charged of every paid answer of this run (append is safe from threads)
+LEFT = []  # credits_remaining of the same answers; parallel answers come in any order, the smallest is the last
 
 
 def cache_dir():
     return os.path.join(os.environ.get("KP_HOME") or os.path.join(os.path.expanduser("~"), ".kp-video"),
-                        "cache", "scrapecreators")
+                        "cache", "search")
+
+
+def spent_now():
+    """What this run cost: {} when everything came from the cache."""
+    return {"credits_spent": sum(SPENT), **({"credits_left": min(LEFT)} if LEFT else {})} if SPENT else {}
+
+
+def report_spent():
+    s = spent_now()
+    if s:
+        print("credits: spent %s, left %s" % (s["credits_spent"], s.get("credits_left", "unknown")), file=sys.stderr)
 
 
 def sc(path, fresh=False, **params):
     global CACHE_HITS
     params = {k: v for k, v in params.items() if v not in (None, "")}
-    from shared import scrapecreators_base  # a key from the course bot goes through the course server
-    key = need("SCRAPECREATORS_API_KEY")
-    base = scrapecreators_base(key)
+    from shared import SEARCH_KEY, search_base
+    key = need(SEARCH_KEY)
+    base = search_base(key)
     if not base:
-        sys.exit("The key is from the course bot, but the course server address is not set (KP_CREDITS_URL).")
+        sys.exit("%s is not a course key: it is given out in the course and starts with kpc_." % SEARCH_KEY)
     url = base + path + ("?" + urllib.parse.urlencode(params) if params else "")
     use_cache = CACHE_HOURS > 0 and "credit-balance" not in path
     # the key travels in a header, never in the URL, so the cache file name carries no secret
@@ -119,6 +133,12 @@ def sc(path, fresh=False, **params):
         except (OSError, ValueError):
             pass
     data = http_get(url, {"x-api-key": key})
+    if isinstance(data, dict) and isinstance(data.get("credits_charged"), int):
+        if not SPENT:
+            atexit.register(report_spent)  # also when the run ends with an error: the credits are gone anyway
+        SPENT.append(data["credits_charged"])
+        if isinstance(data.get("credits_remaining"), int):
+            LEFT.append(data["credits_remaining"])
     if use_cache:
         try:
             os.makedirs(cache_dir(), exist_ok=True)
@@ -160,6 +180,7 @@ def emit(data, out):
         if CACHE_HITS:
             # answers taken from the cache are up to --cache-hours old and cost no credit
             data = {"from_cache": CACHE_HITS, **data}
+        data = {**spent_now(), **data}
     text = json.dumps(data, ensure_ascii=False, indent=2)
     if out:
         d = os.path.dirname(out)
@@ -215,7 +236,7 @@ def search_accounts(a):
     elif a.platform == "youtube":
         d = sc("/v1/youtube/search", query=a.query, type="channels")
         for ch in d.get("channels", []):
-            # ScrapeCreators returns Cyrillic handles URL-encoded: give account-videos the plain one
+            # the search returns Cyrillic handles URL-encoded: give account-videos the plain one
             h = urllib.parse.unquote(ch.get("handle") or "").lstrip("@") or None
             out.append({"platform": "youtube", "handle": h, "name": ch.get("channelName"),
                         "channel_id": ch.get("id"), "followers": ch.get("subscriberCountInt"),
@@ -421,8 +442,8 @@ def download_instagram(url, vid, dest, links):
     """(error or None, credits spent)"""
     if link_alive(links.get(vid)) and save_file(links[vid], dest) is None:
         return None, 0
-    if not os.environ.get("SCRAPECREATORS_API_KEY"):
-        return "no live direct link, a new one needs SCRAPECREATORS_API_KEY (1 credit)", 0
+    if not os.environ.get("KP_SEARCH_KEY"):
+        return "no live direct link, a new one needs KP_SEARCH_KEY (1 credit)", 0
     page, spent = "https://www.instagram.com/reel/%s/" % vid, 0
     for fresh in (False, True):  # a cached answer may hold a link that has expired since: then ask again
         hits = CACHE_HITS
@@ -534,7 +555,7 @@ def download(a):
                     os.rmdir(folder)
                 continue
         item["file"], item["quality"] = dest.replace(os.sep, "/"), video_size(dest)
-    emit({"downloaded": sum(1 for r in res if r["file"]), "credits": sum(r["credits"] for r in res), "videos": res}, a.out)
+    emit({"downloaded": sum(1 for r in res if r["file"]), "videos": res}, a.out)
     if not all(r["file"] for r in res):
         sys.exit(2)
 
@@ -574,7 +595,7 @@ def table(a):
 
 def credits(a):
     d = sc("/v1/account/credit-balance")
-    emit({"credits_remaining": d.get("creditCount")}, a.out)
+    emit({"credits_left": d.get("creditCount"), "credits_spent_total": d.get("creditsSpent")}, a.out)
 
 
 # ---------------------------------------------------------------- cli
@@ -582,16 +603,16 @@ def credits(a):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0],
                                  epilog="Details and examples: the module docstring (head of this file).")
-    ap.add_argument("--env", help="path to a .env file with SCRAPECREATORS_API_KEY")
+    ap.add_argument("--env", help="path to a .env file with KP_SEARCH_KEY")
     ap.add_argument("--cache-hours", type=float, default=72,
-                    help="reuse a cached ScrapeCreators answer this fresh (0 = no cache); default 72")
-    ap.add_argument("--refresh", action="store_true", help="ask ScrapeCreators again, overwrite the cached answer")
+                    help="reuse a cached answer this fresh (0 = no cache); default 72")
+    ap.add_argument("--refresh", action="store_true", help="ask the search again, overwrite the cached answer")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     def common(p):
         p.add_argument("--out", help="write result to this file instead of stdout")
 
-    p = sub.add_parser("credits", help="ScrapeCreators credit balance (does not spend credits)")
+    p = sub.add_parser("credits", help="credits left and spent on this key (free)")
     common(p)
     p.set_defaults(fn=credits)
 
