@@ -1,5 +1,5 @@
 // Safe zone guides for text, 1080x1920 (objects and photos may lie in the red): left 70, right 180, top 250, bottom 670 px.
-// Shown in Studio by default, hidden in renders unless --props=props/safezone.json.
+// Shown in Studio by default, hidden in renders except render.py look --grid.
 import React from 'react';
 import {AbsoluteFill} from 'remotion';
 import {SAFE, SAFE_BOX, WIDTH, HEIGHT} from '../lib/kit';

@@ -25,7 +25,7 @@ import sys
 from pathlib import Path
 
 DEFAULT_THRESHOLD = 0.2   # lower - more cuts, higher - fewer (references/tasks/ref-video.md)
-DEFAULT_MIN_GAP = 0.2     # cuts closer than this (s) are merged: flash frames, double detections
+MIN_GAP = 0.2     # cuts closer than this (s) are merged: flash frames, double detections
 SR = 16000                # analysis sample rate for the sound level
 WIN = 0.05                # level window, s
 SILENCE_DB = -60.0        # window below this is silence
@@ -49,8 +49,9 @@ def probe(path: Path) -> dict:
     r = run([tool("ffprobe"), "-v", "error", "-show_entries", "format=duration:stream=codec_type,r_frame_rate",
              "-of", "json", str(path)])
     try:
-        return json.loads(r.stdout)
-    except json.JSONDecodeError:
+        info = json.loads(r.stdout)
+        return {**info, "duration": float(info["format"]["duration"])}
+    except (ValueError, KeyError):
         sys.exit(f"ffprobe не прочитал {path}: {r.stderr.strip()[:200]}")
 
 
@@ -219,30 +220,27 @@ def main() -> None:
     ap.add_argument("--subs", type=Path, help=".vtt/.srt; по умолчанию ищется рядом с видео")
     ap.add_argument("--threshold", type=float, default=DEFAULT_THRESHOLD,
                     help=f"порог сцены ffmpeg 0–1, меньше = больше склеек (по умолчанию {DEFAULT_THRESHOLD})")
-    ap.add_argument("--min-gap", type=float, default=DEFAULT_MIN_GAP, help="склейки ближе этого (с) сливаются")
-    ap.add_argument("--no-frames", action="store_true", help="не снимать кадры")
     a = ap.parse_args()
     if not a.video.exists():
         sys.exit(f"нет файла {a.video}")
     a.out.mkdir(parents=True, exist_ok=True)
 
     info = probe(a.video)
-    dur = float(info["format"]["duration"])
-    cuts = detect_cuts(a.video, a.threshold, a.min_gap)
-    bounds = [0.0] + [c for c in cuts if c < dur - a.min_gap] + [dur]
+    dur = info["duration"]
+    cuts = detect_cuts(a.video, a.threshold, MIN_GAP)
+    bounds = [0.0] + [c for c in cuts if c < dur - MIN_GAP] + [dur]
 
     subs_path = a.subs or find_subs(a.video)
     cues = parse_subs(subs_path) if subs_path and subs_path.exists() else []
     levels = window_levels(a.video)
 
     plans = []
+    for f in (a.out / "frames").glob("[0-9]*.jpg"):  # left from a run with another threshold
+        f.unlink()
     for i in range(len(bounds) - 1):
         s, e = bounds[i], bounds[i + 1]
-        frame = None
-        if not a.no_frames:
-            rel = f"frames/{i + 1:03d}.jpg"
-            if grab_frame(a.video, s + (e - s) / 2, a.out / rel):
-                frame = rel
+        rel = f"frames/{i + 1:03d}.jpg"
+        frame = rel if grab_frame(a.video, s + (e - s) / 2, a.out / rel) else None
         txt = text_for(cues, s, e)
         snd = sound_for(levels, s, e)
         snd["speech"] = True if txt else None   # None = unknown, not "no speech"
@@ -256,7 +254,7 @@ def main() -> None:
                "min_s": round(min(durs), 2), "max_s": round(max(durs), 2),
                "plans_in_first_3s": sum(1 for p in plans if p["start"] < 3.0),
                "cuts_in_first_3s": sum(1 for p in plans if 0 < p["start"] < 3.0)}
-    report = {"video": str(a.video), "duration": round(dur, 3), "threshold": a.threshold, "min_gap": a.min_gap,
+    report = {"video": str(a.video), "duration": round(dur, 3), "threshold": a.threshold, "min_gap": MIN_GAP,
               "subs": str(subs_path) if cues else None, "has_audio": bool(levels),
               "summary": summary, "plans": plans}
     (a.out / "rhythm.json").write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")

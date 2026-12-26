@@ -1,18 +1,16 @@
 #!/usr/bin/env python3
-"""API keys of kp-video: which are set, which a stage needs, are they working; the keys file in a text editor.
-Values are never printed.
+"""API keys of kp-video: which are set and whether they work; the keys file in a text editor. Values are never printed.
+What is missing for the work, start.py says.
 
-  python keys.py --project <dir>                     all keys: set / missing, what each is for; exit 2 if one is missing
-  python keys.py --project <dir> --stage research    keys of one stage; exit code 2 if a needed one is missing
   python keys.py --open [NAME ...]                   add empty NAME= lines (all keys if none given) with hints to
                                                      ~/.kp-video/keys.env and open it in Notepad / TextEdit / the
                                                      default editor (when the app does not start)
-  python keys.py --check                             check every saved key with a free request; exit 2 if one fails
+  python keys.py --check                             check every key with a free request; exit 2 if one fails
   python keys.py --save NAME < key.txt               when the user sent a key in the chat: the value is read from
                                                      stdin, never from the command line
 
 Needed: the competitor search key (given out in the course) and one of Buffer or SmmBox for publishing. HeyGen needs no key:
-voice and avatar go through the HeyGen connector. Lookup order: shared.key_files (environment first).
+voice and avatar go through the HeyGen connector. Lookup order: shared.load_keys.
 Python 3.10+, stdlib only.
 """
 from __future__ import annotations
@@ -20,6 +18,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import urllib.error
@@ -28,23 +27,24 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from shared import BOT_URL, SEARCH_KEY, key_files, keys_file, read_keys, search_base  # noqa: E402
+import style  # noqa: E402
+import texts  # noqa: E402
+from shared import BOT_URL, SEARCH_KEY, keys_file, read_keys, search_base  # noqa: E402
 
 UA = "kp-video-keys/1.0"
 
-# name, stage, what it gives, card in setup.md, hint line in keys.env
+# name, stage, what it gives, the command that prints how to get it, hint line in keys.env
 KEYS = [
-    (SEARCH_KEY, "research", "поиск конкурентов и их роликов с просмотрами и датами", "Ключ для поиска конкурентов",
+    (SEARCH_KEY, "research", "поиск конкурентов и их роликов с просмотрами и датами", texts.read("setup", "Ключ для поиска"),
      f"Ключ для поиска конкурентов в Instagram, TikTok, YouTube: выдаётся в курсе, начинается с kpc_. Пополнить: {BOT_URL}"),
     # publishing: one of the two services, by the number of accounts (references/stages/publish.md)
-    ("BUFFER_API_KEY", "publish", "публикация в Reels, Shorts, TikTok бесплатно (до 3 каналов)", "Публикация: Buffer",
+    ("BUFFER_API_KEY", "publish", "публикация в Reels, Shorts, TikTok бесплатно (до 3 каналов)", texts.read("setup-publish", "Buffer"),
      "Buffer: публикация бесплатно, до 3 каналов: https://publish.buffer.com/settings/api"),
-    ("SMMBOX_API_KEY", "publish", "публикация во много аккаунтов (платно)", "Публикация: SmmBox",
+    ("SMMBOX_API_KEY", "publish", "публикация во много аккаунтов (платно)", texts.read("setup-publish", "SmmBox"),
      "SmmBox: публикация во много аккаунтов, платно: https://smmbox.com/tools/api/"),
 ]
 ONE_OF = {"publish": ["BUFFER_API_KEY", "SMMBOX_API_KEY"]}  # a stage that needs any one of these keys
 NAMES = [k[0] for k in KEYS]
-STAGES = sorted({k[1] for k in KEYS})
 HEADER = ("# Ключи сервисов «Контент стратег» для всех проектов этого компьютера. Не отправляйте этот файл никому.\n"
           "# Вставьте ключ после знака = без пробелов и кавычек, сохраните файл (Ctrl+S) и напишите агенту «готово».\n"
           "# Нужны ключ для поиска конкурентов и один из двух: Buffer или SmmBox (публикация). Где взять ключ — студия «Контент стратег», раздел «Подключения» (агенту: «открой студию контент стратег»).")
@@ -83,12 +83,7 @@ def current(name: str) -> tuple[str, str]:
 # ---------- keys file ----------
 
 def write_lines(p: Path, lines: list[str]) -> None:
-    p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_name(p.name + ".tmp")
-    tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    if os.name != "nt":
-        os.chmod(tmp, 0o600)
-    tmp.replace(p)
+    style.atomic_write(p, ("\n".join(lines) + "\n").encode("utf-8"), private=True)
 
 
 def file_lines(p: Path) -> list[str]:
@@ -224,10 +219,10 @@ def check_all() -> int:
     """Check every key that is set. Exit 2 if a set key does not work (a missing one is not an error here)."""
     bad = 0
     print(f"Ключи ({keys_file()}):")
-    for name, _, what, *_ in KEYS:
+    for name, _, what, card, _ in KEYS:
         v, where = current(name)
         if not v:
-            print(f"   -  {name}: ключа нет ({what})")
+            print(f"   -  {name}: ключа нет ({what}); подключить: {card}")
             continue
         ok, msg = check(name, v)
         print(f"  {'ok ' if ok else 'НЕТ'} {name}: {msg} [{where}]")
@@ -244,13 +239,8 @@ def main() -> int:
         except Exception:
             pass
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--project", help="папка проекта (читается её .env)")
-    ap.add_argument("--stage", choices=STAGES, help="только ключи этого этапа")
-    ap.add_argument("--env", help="ещё один файл .env")
-    ap.add_argument("--json", action="store_true", help="вывод JSON")
     ap.add_argument("--open", nargs="*", metavar="NAME", help="добавить пустые строки ключей и открыть файл в Блокноте")
-    ap.add_argument("--no-editor", action="store_true", help="с --open: только подготовить файл, не открывать")
-    ap.add_argument("--check", action="store_true", help="проверить сохранённые ключи бесплатными запросами")
+    ap.add_argument("--check", action="store_true", help="проверить ключи бесплатными запросами (то же без параметров)")
     ap.add_argument("--save", metavar="NAME", help="сохранить ключ, присланный в чате; значение — из stdin")
     a = ap.parse_args()
 
@@ -258,12 +248,16 @@ def main() -> int:
         if a.save not in NAMES:
             print(f"ОШИБКА: неизвестный ключ {a.save}; есть: {', '.join(NAMES)}", file=sys.stderr)
             return 1
-        value = "".join(sys.stdin.read().split())  # pasted keys often carry spaces or line breaks
+        # pasted keys often carry spaces, line breaks or the mark at the start of a file saved in Notepad
+        value = re.sub(r"[^\x21-\x7e]", "", sys.stdin.buffer.read().decode("utf-8-sig", "ignore"))
         if not value:
             print("ОШИБКА: пустое значение в stdin", file=sys.stderr)
             return 1
-        save_key(a.save, value)
         ok, msg = check(a.save, value)
+        if not ok and not msg.startswith("нет связи"):  # a rejected key must not replace a working one
+            print(f"{a.save}: не сохранён — {msg}")
+            return 2
+        save_key(a.save, value)
         print(f"{a.save}: сохранено в {keys_file()}; {msg}")
         return 0 if ok else 2
     if a.open is not None:
@@ -275,45 +269,10 @@ def main() -> int:
         added = add_empty(names)
         p = keys_file()
         print(f"Файл ключей: {p}" + (f"; добавлены строки: {', '.join(added)}" if added else ""))
-        if not a.no_editor:
-            print("Открыт в Блокноте." if open_in_editor(p) else "Редактор не открылся: откройте файл вручную.")
-        print("Пользователь вставляет ключ после «=», сохраняет файл и пишет «готово»; затем — keys.py --check.")
+        print("Открыт в Блокноте." if open_in_editor(p) else "Редактор не открылся: откройте файл вручную.")
+        print("Пользователь вставляет ключ после «=», сохраняет файл и пишет «готово»; затем — " + texts.command("keys.py", "--check"))
         return 0
-    if a.check:
-        return check_all()
-
-    project = Path(a.project) if a.project else None
-    in_files = read_env(key_files(project, a.env))
-    rows = []
-    for name, stage, what, card, _ in KEYS:
-        if a.stage and a.stage != stage:
-            continue
-        where = "окружение" if os.environ.get(name, "").strip() else in_files.get(name)
-        rows.append({"key": name, "set": bool(where), "where": where, "stage": stage, "what": what,
-                     "setup_card": card})
-    have = {r["key"] for r in rows if r["set"]}
-    missing_required = []
-    for r in rows:
-        group = ONE_OF.get(r["stage"])
-        if group:
-            if not have & set(group) and " или ".join(group) not in missing_required:
-                missing_required.append(" или ".join(group))
-        elif not r["set"]:
-            missing_required.append(r["key"])
-    if a.json:
-        print(json.dumps({"stage": a.stage, "keys": rows, "missing_required": missing_required},
-                         ensure_ascii=False, indent=1))
-    else:
-        for r in rows:
-            print(f"{'есть' if r['set'] else 'НЕТ '}  {r['key']:<24} {r['stage']:<9} {r['what']}"
-                  + (f"  [{r['where']}]" if r["set"] else f"  → setup.md, «{r['setup_card']}»"))
-        if missing_required:
-            print("Не хватает: " + "; ".join(missing_required) + ". Подключить: python scripts/app.py --open --key "
-                  "<ИМЯ> — студия откроется на карточке сервиса, пользователь вставит ключ, студия проверит и сохранит его. "
-                  "Студия не запустилась — python scripts/keys.py --open <ИМЯ> (Блокнот).")
-        if a.stage == "publish":
-            print("Подключённые аккаунты — python scripts/publish.py status; порядок — references/stages/publish.md.")
-    return 2 if missing_required else 0
+    return check_all()
 
 
 if __name__ == "__main__":

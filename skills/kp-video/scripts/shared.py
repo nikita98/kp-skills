@@ -7,7 +7,7 @@ Projects and videos stay in their own folders; heavy tools do not:
                                     yt-dlp (competitors' videos)
   ~/.kp-video/remotion/<hash>/      one Remotion install (node_modules ~300 MB + Chrome ~130 MB) per set of versions
                                     of assets/remotion-template/package.json; <project>/remotion/node_modules is a
-                                    link to it (Windows: junction, no admin rights needed)
+                                    link to it (Windows: junction, no admin rights needed), made by render.py
   ~/.cache/huggingface/             speech models of faster-whisper (the library's own cache, shared with other apps)
   ~/.cache/kp-video/                models of mask.py and clean_voice.py
   ~/.kp-video/keys.env              API keys, one file for all projects (the user pastes keys in the app, app.py; keys.py --open; .env of a project overrides)
@@ -16,7 +16,6 @@ Another place for ~/.kp-video: environment variable KP_HOME.
   python shared.py status                                  what is installed where, sizes
   python shared.py python --with mask whisper              create the environment if missing, add packages if missing
   python shared.py remotion --prepare                      install Remotion once (installer, before the first project)
-  python shared.py remotion <project>/remotion             link the project's node_modules to the shared install
   python shared.py yt-dlp <yt-dlp arguments>               run yt-dlp of the shared environment (installs it if missing)
 
 Rules for agents (references/rules.md): never create a venv or run `npm install` inside a project,
@@ -33,6 +32,9 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import texts  # noqa: E402
 
 SKILL = Path(__file__).resolve().parent.parent
 TEMPLATE = SKILL / "assets" / "remotion-template"
@@ -97,18 +99,12 @@ def read_keys(path: Path | None = None) -> dict[str, str]:
     return out
 
 
-def key_files(project: Path | str | None = None, extra: Path | str | None = None) -> list[Path]:
-    """Where scripts look for keys, first wins: --env file, <project>/.env, .env of the current folder,
-    ~/.kp-video/keys.env (one file for all projects). The environment wins over all of them."""
-    files = [Path(extra)] if extra else []
-    if project:
-        files.append(Path(project) / ".env")
-    return files + [Path.cwd() / ".env", keys_file()]
-
-
-def load_keys(project: Path | str | None = None, extra: Path | str | None = None) -> None:
-    """Fill os.environ from the key files (key_files) without overriding what is already set."""
-    for f in key_files(project, extra):
+def load_keys(folder: Path | str = ".") -> None:
+    """Fill os.environ with the keys: .env of the project the folder lies in, then ~/.kp-video/keys.env (one file for
+    all projects). What is already set in the environment stays."""
+    here = Path(folder).expanduser().resolve()
+    own = next((p / ".env" for p in (here, *here.parents) if (p / "user" / "user.md").is_file()), here / ".env")
+    for f in (own, keys_file()):
         for k, v in read_keys(f).items():
             os.environ.setdefault(k, v)
 
@@ -149,8 +145,7 @@ def use_shared_python(modules: list[str], group: str) -> None:
     if py.is_file() and not in_shared and has_modules(py, modules):
         sys.stdout.flush()
         sys.exit(subprocess.call([str(py), *sys.argv]))
-    die(f"нет пакетов {', '.join(modules)}. Поставь один раз на компьютер: python {SKILL / 'scripts' / 'shared.py'} "
-        f"python --with {group}")
+    die(f"нет пакетов {', '.join(modules)}. Поставь один раз на компьютер: " + texts.command("shared.py", "python", "--with", group))
 
 
 def du(p: Path) -> int:
@@ -214,7 +209,7 @@ def shared_remotion() -> Path:
         return nm
     npm = shutil.which("npm") or shutil.which("npm.cmd")
     if not npm:
-        die("нет npm: поставь Node.js 20+ (references/setup.md)")
+        die("нет npm: поставь Node.js 20+ — " + texts.read("setup", "Установка"))
     d.mkdir(parents=True, exist_ok=True)
     pkg = {"name": "kp-video-remotion-shared", "private": True, **deps}
     (d / "package.json").write_text(json.dumps(pkg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -242,28 +237,16 @@ def make_link(link: Path, target: Path) -> None:
         os.symlink(target, link, target_is_directory=True)
 
 
-def cmd_remotion(a) -> int:
+def link_remotion(proj: Path) -> bool:
+    """node_modules of the project -> the shared install; True when the link is new."""
     nm = shared_remotion()
-    if a.prepare or not a.project:
-        print(f"Общий Remotion: {nm.parent}")
-        return 0
-    proj = Path(a.project)
-    if not (proj / "package.json").is_file():
-        die(f"{proj} — не проект Remotion (нет package.json). Сначала скопируй assets/remotion-template/")
     link = proj / "node_modules"
     if is_link(link):
         if Path(os.path.realpath(link)) == Path(os.path.realpath(nm)):
-            print(f"ok: {link} → {nm}")
-            return 0
+            return False
         os.unlink(link) if link.is_symlink() else os.rmdir(link)  # link to an older set of versions
-    elif link.exists():
-        old = proj / f"node_modules.old-{os.getpid()}"
-        link.rename(old)
-        print(f"Своя папка node_modules проекта перенесена в {old.name}: удалить её можно, когда пользователь разрешит "
-              f"(освободит {mb(du(old))}).")
     make_link(link, nm)
-    print(f"ok: {link} → {nm}")
-    return 0
+    return True
 
 
 # ---------------------------------------------------------------------------------------------------------- yt-dlp
@@ -285,20 +268,20 @@ def cmd_status(a) -> int:
     py = venv_python()
     for name in ("ffmpeg", "ffprobe", "node", "npm"):
         w = shutil.which(name) or shutil.which(name + ".cmd")
-        print(f"  {name}: {w or 'нет — запусти команду установки скилла ещё раз (references/setup.md, «Установка»)'}")
+        print(f"  {name}: " + (w or "нет — запусти команду установки скилла ещё раз: " + texts.read("setup", "Установка")))
     print(f"Общая папка: {home}")
     if py.is_file():
         print(f"  Python окружение: {py.parent.parent} ({mb(du(py.parent.parent))})")
         for g, (_p, mods) in GROUPS.items():
             print(f"    {g}: {'есть' if has_modules(py, mods) else 'нет'}")
     else:
-        print("  Python окружение: нет (python shared.py python --with mask whisper)")
+        print("  Python окружение: нет — " + texts.command("shared.py", "python", "--with", "mask", "whisper"))
     key, _ = deps_key()
     for d in sorted((home / "remotion").glob("*")) if (home / "remotion").is_dir() else []:
         mark = " ← версии текущего шаблона" if d.name == key else " (старые версии: удалить — с разрешения пользователя)"
         print(f"  Remotion {d.name}: {mb(du(d))}{mark}")
     if not (home / "remotion" / key).is_dir():
-        print("  Remotion текущего шаблона: нет (python shared.py remotion --prepare)")
+        print("  Remotion текущего шаблона: нет — " + texts.command("shared.py", "remotion", "--prepare"))
     hf = Path(os.environ.get("HF_HUB_CACHE") or Path(os.environ.get("HF_HOME") or Path.home() / ".cache" / "huggingface") / "hub")
     models = sorted(hf.glob("models--*whisper*")) if hf.is_dir() else []
     print(f"  Модели распознавания ({hf}): " + (", ".join(f"{m.name.split('--')[-1]} {mb(du(m))}" for m in models) or "нет"))
@@ -306,7 +289,7 @@ def cmd_status(a) -> int:
     print(f"  Модель лица: {'есть' if face.is_file() else 'нет (скачается при первом mask.py)'}")
     voice = [face.with_name(n) for n in ("mossformer2-se-48k.pt", "lavasr-v2.bin")]
     print("  Модели обработки голоса: " + ("есть" if all(p.is_file() for p in voice)
-                                           else "нет (скачаются при первом clean_voice.py, нужны только для своей записи)"))
+                                           else "нет (скачаются при первом clean_voice.py, нужны только для живой записи)"))
     return 0
 
 
@@ -322,13 +305,15 @@ def main() -> int:
     p = sub.add_parser("python")
     p.add_argument("--with", dest="with_", nargs="*", choices=list(GROUPS), help="группы пакетов")
     p = sub.add_parser("remotion")
-    p.add_argument("project", nargs="?", help="папка <проект>/remotion")
-    p.add_argument("--prepare", action="store_true", help="только поставить общий Remotion")
+    p.add_argument("--prepare", action="store_true", required=True, help="поставить общий Remotion заранее")
     sub.add_parser("yt-dlp", add_help=False)
     if len(sys.argv) > 1 and sys.argv[1] == "yt-dlp":  # everything after it goes to yt-dlp as is
         return cmd_ytdlp(sys.argv[2:])
     a = ap.parse_args()
-    return {"status": cmd_status, "python": cmd_python, "remotion": cmd_remotion}[a.cmd](a)
+    if a.cmd == "remotion":
+        print(f"Общий Remotion: {shared_remotion().parent}")
+        return 0
+    return {"status": cmd_status, "python": cmd_python}[a.cmd](a)
 
 
 if __name__ == "__main__":

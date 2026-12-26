@@ -1,23 +1,25 @@
-# Задание: разобрать ролик-образец
+# Task: take a sample video apart
 
-Понять, как сделан один скачанный ролик и почему он мог сработать. По разбору будут писать сценарий и раскадровку. Скрипты — `<скилл>/scripts/`.
+Find out how one downloaded video is made and why it may have worked. The script and the storyboard will be based on your analysis.
 
-**Вход:** папка `refs/<площадка>_<id>/` с `video.mp4`; ссылка, автор, дата, просмотры (и на какую дату); папка снимка исследования. Пиши только в папку ролика.
+## Input
+The folder `refs/<platform>_<id>/` with `video.mp4`; link, author, date, views (and the date they were counted); the snapshot folder of the research. Write only to the folder of the video. `analysis.md` and the answer are in Russian; quotes stay in the language of the video.
 
-## Шаги
-1. **Текст.** YouTube — субтитры: `python <скилл>/scripts/shared.py yt-dlp --js-runtimes node --skip-download --write-subs --write-auto-subs --sub-langs "ru,ru-orig" -o "<папка>/video" <ссылка>`; русских нет — повтори с `en,en-orig`. Один язык за запрос, иначе ошибка 429; шаблон `ru.*` тянет автопереводы. Оставь в `.vtt`. Instagram, TikTok и всё без субтитров — `python <скилл>/scripts/transcribe.py files <папка>/video.mp4`.
-2. **Ритм.** `python <скилл>/scripts/rhythm.py --video <папка>/video.mp4 --out <папка> [--subs <файл>.vtt]` → `rhythm.json`, `rhythm.md`, `frames/NNN.jpg` (кадр из середины плана). Открой кадры и впиши тип каждого плана в `rhythm.json` (поле `type`) и в таблицу: `avatar`, `motion`, `broll`, `text`. Плавные переходы и быстрые зумы скрипт пропускает — понизь `--threshold` (по умолчанию 0.2); вспышки даёт за склейки — повысь. `speech: null` — неизвестно, а не «нет речи».
-3. **Кадры по секундам**, если планов мало: `ffmpeg -i <папка>/video.mp4 -vf "fps=1,scale=360:-1" <папка>/frames/sec_%03d.jpg`.
-4. **Посмотри.** Умеешь смотреть видео со звуком — посмотри целиком: подача, интонация, музыка. Нет — кадры и текст.
-5. **`analysis.md`:** хук дословно; структура по секундам; приёмы монтажа с таймкодами; что на экране, а что в речи; субтитры словами; палитра (5 HEX: фон, две плашки, текст, акцент) и похожие шрифты; гипотеза, почему сработало, — отдельно от фактов.
+## Steps
+1. **Text.** YouTube: subtitles, `python scripts/shared.py yt-dlp --js-runtimes node --skip-download --write-subs --write-auto-subs --sub-langs "ru,ru-orig" -o "<folder>/video" "<link>"`; no Russian ones: again with `en,en-orig`. One language per request, otherwise error 429; the pattern `ru.*` pulls machine translations. Keep them in `.vtt`. Instagram, TikTok and anything without subtitles: `python scripts/transcribe.py files "<folder>/video.mp4"`.
+2. **Rhythm.** `python scripts/rhythm.py --video "<folder>/video.mp4" --out "<folder>"` (there are subtitles: `--subs "<file>.vtt"`) → `rhythm.json`, `rhythm.md`, `frames/NNN.jpg` (a frame from the middle of each shot). Open the frames and write the type of every shot into `rhythm.json` (field `type`) and into the table: `avatar`, `motion`, `broll`, `text`. The script misses smooth transitions and fast zooms: lower `--threshold` (default 0.2); it takes flashes for cuts: raise it. `speech: null` means unknown, not "no speech".
+3. **Frames by seconds**, if there are few shots: `ffmpeg -i <folder>/video.mp4 -vf "fps=1,scale=360:-1" <folder>/frames/sec_%03d.jpg`.
+4. **Watch.** If you can watch video with sound, watch it whole: delivery, intonation, music. If not, use the frames and the text.
+5. **`analysis.md`:** the hook word for word; the structure by seconds; editing techniques with timecodes; what is on the screen and what is said; the subtitles in words; the palette (5 HEX: background, two plates, text, accent) and similar fonts; a hypothesis why it worked, apart from the facts.
 6. **`meta.json`:**
 ```json
 {"url": "https://…", "platform": "tiktok", "id": "7664377190338891028", "account": "author", "date": "2026-11-20",
  "views": 120000, "views_at": "2026-12-03", "duration": 69.8, "hook": "первая фраза дословно", "video": "video.mp4", "quality": "576x1024 h264",
  "subs": null, "downloaded": "2026-12-03", "snapshot": "research/2026-12-03/", "liked": []}
 ```
-   `hook` — без него ролик не попадёт в список хуков; не слышно и не видно — `null`. `liked` заполнит главный агент: `{"at": 12.4, "what": "переход маской", "use": "приём"}`; `favorite: true` ставит студия, когда ролик понравился пользователю.
+   Without `hook` the video does not get into the list of hooks; not heard and not seen: `null`. The main agent fills in `liked`: `{"at": 12.4, "what": "переход маской", "use": "приём"}`; the studio sets `favorite: true` when the user likes the video.
 
-Чего не видел и не слышал — так и напиши; цифры не выдумывай.
+What you did not see or hear, say so; do not invent numbers.
 
-**Вернуть:** хук дословно, структура в 3–5 строк, 2–4 таймкода заметных моментов, медиана длины плана и число планов в первые 3 с, палитра, шрифты, вид субтитров, гипотеза, что не получилось.
+## Return
+The hook word for word, the structure in 3–5 lines, 2–4 timecodes of notable moments, the median shot length and the number of shots in the first 3 s, palette, fonts, look of the subtitles, the hypothesis, what failed.

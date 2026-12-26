@@ -1,4 +1,4 @@
-// Cover (обложка) 1080x1920 for `npm run cover`: avatar frame + hook inside the safe zone.
+// Cover (обложка) 1080x1920 (render.py cover): avatar frame + hook inside the safe zone.
 // Data: storyboard.json "cover": {"text": "...", "avatar": "v1", "at": 1.2, "image": null}.
 //   text   - hook; *word* is drawn in the accent color; default: chosen hook = first words of the voice
 //   avatar - segment id for the face frame (default: first segment)

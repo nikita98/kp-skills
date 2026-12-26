@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Маска человека и координаты лица для слов и картинок за ним (поле "effects" сцены, references/effects.md).
 
-  python scripts/mask.py --folder <папка ролика> [--scene s02] [--force]
+  python mask.py --folder <папка ролика> [--scene s02] [--force]
 
 Читает storyboard/storyboard.json и avatar/segments.json. Для каждой сцены с "effects" пишет:
   mask/<id сцены>.json   лицо и верх головы по кадрам (доли кадра)
   mask/<id сцены>.webm   человек без фона, VP9 с альфой — только если сам клип непрозрачный
 Считаются только нужные сцены, неизменившиеся пропускаются. Запускать после selfrec.py segments (или клипов аватара),
-до `npm run sync`. Всё локально и бесплатно: MediaPipe из общего окружения (shared.py, группа mask).
+до рендера. Всё локально и бесплатно: MediaPipe из общего окружения (shared.py, группа mask).
 
 Коды выхода: 0 — готово, 1 — ошибка, 4 — есть сцены, где лицо почти не найдено.
 
@@ -30,15 +30,12 @@ FACE_URL = ("https://storage.googleapis.com/mediapipe-models/face_landmarker/fac
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from effects import check, load as load_board  # noqa: E402
+from guard import reel  # noqa: E402
+from shared import die  # noqa: E402
 
 if __name__ == "__main__":
     from shared import use_shared_python
     use_shared_python(["mediapipe", "numpy", "cv2"], "mask")
-
-
-def die(msg: str, code: int = 1) -> None:
-    print(f"ОШИБКА: {msg}", file=sys.stderr)
-    sys.exit(code)
 
 
 def model(url: str) -> bytes:
@@ -301,7 +298,7 @@ def main() -> int:
         if hasattr(s, "reconfigure"):
             s.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--folder", type=Path, required=True, help="папка ролика")
+    ap.add_argument("--folder", type=reel, required=True, help="папка ролика")
     ap.add_argument("--scene", action="append", help="только эта сцена (можно несколько раз)")
     ap.add_argument("--force", action="store_true", help="пересчитать, даже если ничего не менялось")
     a = ap.parse_args()
@@ -318,7 +315,7 @@ def main() -> int:
         return 0
     errors = check(*load_board(a.folder))[0]
     if errors:
-        die("раскадровка (scripts/effects.py):\n  " + "\n  ".join(errors))
+        die("раскадровка (effects.py):\n  " + "\n  ".join(errors))
     segs = {s["id"]: s for s in load("avatar/segments.json")} if (a.folder / "avatar/segments.json").is_file() else {}
     weak = []
     for s in scenes:

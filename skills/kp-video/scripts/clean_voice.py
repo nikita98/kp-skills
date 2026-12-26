@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Студийный звук для своей записи: убирает шум и эхо комнаты, дорисовывает верх, делает голос плотным и ровным.
+"""Студийный звук для живой записи: убирает шум и эхо комнаты, дорисовывает верх, делает голос плотным и ровным.
 
   python clean_voice.py --folder <папка ролика> [--strength full|soft|off]
       после selfrec.py prepare|voice, до transcribe.py voice:
@@ -8,7 +8,6 @@
       audio/voice_before.wav  запись без обработки на той же громкости — чтобы сравнить «до» и «после»
       audio/voice_clean.json  с какими настройками обработано
       --strength full — по умолчанию; soft — слабее, ближе к записи; off — вернуть запись без обработки
-  python clean_voice.py --in <файл> --out <файл.wav> [--strength …]     любой файл со звуком, вне ролика
   python clean_voice.py --prepare                                       только поставить программы и модели
 
 Длина и таймкоды не меняются. Всё локально и бесплатно: MossFormer2 и LavaSR (voice_net.py) на процессоре, минута записи —
@@ -20,7 +19,6 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import shutil
@@ -32,8 +30,9 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from guard import protect  # noqa: E402
-from shared import GROUPS, has_modules, venv_python  # noqa: E402
+import texts  # noqa: E402
+from guard import protect, reel, sha256  # noqa: E402
+from shared import GROUPS, die, has_modules, venv_python  # noqa: E402
 
 SR = 48000
 HF = "https://huggingface.co/"
@@ -56,11 +55,6 @@ class Failed(Exception):
     """The voice cannot be processed here; the video goes on with the recording as it is."""
 
 
-def die(msg: str, code: int = 1) -> None:
-    print(f"ОШИБКА: {msg}", file=sys.stderr)
-    sys.exit(code)
-
-
 # ------------------------------------------------------------------------------------------------ programs and models
 def in_shared_python() -> None:
     """Re-run this script with the shared environment, installing torch there on the first run."""
@@ -74,14 +68,6 @@ def in_shared_python() -> None:
             raise Failed("не поставился torch")
     sys.stdout.flush()
     sys.exit(subprocess.call([str(py), *sys.argv]))
-
-
-def sha256(p: Path) -> str:
-    with p.open("rb") as f:
-        h = hashlib.sha256()
-        for b in iter(lambda: f.read(1 << 20), b""):
-            h.update(b)
-    return h.hexdigest()
 
 
 def download(url: str, dst: Path, size: int, sha: str, tries: int = 40) -> None:
@@ -132,7 +118,7 @@ def models() -> list[Path]:
 def ff(*a, data: bytes | None = None) -> tuple[bytes, str]:
     exe = shutil.which("ffmpeg")
     if not exe:
-        raise Failed("нет ffmpeg (references/setup.md)")
+        raise Failed("нет ffmpeg (read.py setup «Установка»)")
     r = subprocess.run([exe, "-hide_banner", "-nostats", "-y", *map(str, a)], input=data, capture_output=True)
     err = r.stderr.decode("utf-8", "replace")
     if r.returncode:
@@ -318,14 +304,19 @@ def process(src: Path, dst: Path, strength: str) -> dict:
 
 
 # ---------------------------------------------------------------------------------------------------------- commands
+def check_folder(folder: Path) -> None:
+    """Everything that can stop the work - before half a gigabyte of programs is downloaded."""
+    voice = folder / "audio" / "voice.wav"
+    if not voice.is_file():
+        die(f"нет {voice}: сначала " + texts.command("selfrec.py", "prepare", "--folder", folder, "<файл записи>"))
+    if not any((folder / "self" / n).is_file() for n in ("take.json", "voice.json")):
+        die("это не живая запись (нет self/take.json и self/voice.json): озвучку HeyGen не обрабатываем")
+    protect(folder, [voice], "обработка голоса")
+
+
 def cmd_folder(folder: Path, strength: str) -> int:
     audio = folder / "audio"
     voice, raw, info = audio / "voice.wav", audio / "voice_raw.wav", audio / "voice_clean.json"
-    if not voice.is_file():
-        die(f"нет {voice}: сначала selfrec.py prepare или voice")
-    if not any((folder / "self" / n).is_file() for n in ("take.json", "voice.json")):
-        die("это не своя запись (нет self/take.json и self/voice.json): озвучку HeyGen не обрабатываем")
-    protect(folder, [voice], "clean_voice.py")
     made = json.loads(info.read_text(encoding="utf-8")) if info.is_file() else {}
     if raw.is_file() and sha256(voice) not in (made.get("sha256"), sha256(raw)):  # voice.wav was replaced since then
         old = audio / "old" / time.strftime("%Y%m%d-%H%M%S")
@@ -359,17 +350,14 @@ def main() -> int:
         if hasattr(s, "reconfigure"):
             s.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--folder", type=Path, help="папка ролика")
-    ap.add_argument("--in", dest="src", type=Path, help="любой файл со звуком")
-    ap.add_argument("--out", type=Path, help="куда записать обработанный wav")
+    ap.add_argument("--folder", type=reel, help="папка ролика")
     ap.add_argument("--strength", choices=[*STRENGTH, "off"], default="full", help="сила обработки (full)")
     ap.add_argument("--prepare", action="store_true", help="только поставить программы и модели")
     a = ap.parse_args()
-    one_file = a.src and a.out
-    if sum(map(bool, (a.folder, one_file, a.prepare))) != 1 or (one_file and a.strength == "off"):
-        ap.error("нужно одно из: --folder; --in и --out; --prepare")
-    if one_file and (not a.src.is_file() or a.src.resolve() == a.out.resolve()):
-        die(f"нет файла {a.src} или --out совпадает с ним")
+    if bool(a.folder) == a.prepare:
+        ap.error("нужно одно из: --folder; --prepare")
+    if a.folder:
+        check_folder(a.folder)
     try:
         if a.strength != "off":
             in_shared_python()
@@ -377,11 +365,7 @@ def main() -> int:
             models()
             print("Обработка голоса готова к работе.")
             return 0
-        if a.folder:
-            return cmd_folder(a.folder, a.strength)
-        done = process(a.src, a.out, a.strength)
-        print(f"Готово: {a.out} ({done['lufs']:.1f} LUFS)")
-        return 0
+        return cmd_folder(a.folder, a.strength)
     except (Failed, ImportError, MemoryError, RuntimeError, ValueError, OSError) as e:
         print(f"Голос не обработан: {e or type(e).__name__}.\nЗапись осталась как была: ролик можно делать дальше без "
               "обработки. Скажи об этом пользователю одной строкой.", file=sys.stderr)

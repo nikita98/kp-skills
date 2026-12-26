@@ -7,7 +7,7 @@ nothing is removed unless it is in the cut list. The input is never changed.
       sounds without words (s1, s2...) and hints (fillers, repeats, cut-off words). Hints are not decisions:
       a repeat may be intended, a short word may be needed.
 
-  python tidy.py cut --in raw/take.mp4 --cuts raw/take.cuts.json [--out raw/take_tidy.mp4]
+  python tidy.py cut --in raw/take.mp4        by the list raw/take.cuts.json -> raw/take_tidy.mp4 (--cuts, --out: other files)
       cuts by the list, then recognizes the result again and compares it with the words that had to stay.
       Exit 4: some of them are not heard in the result - read the report and correct the list.
 
@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import difflib
+import hashlib
 import json
 import re
 import subprocess
@@ -35,6 +36,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import texts  # noqa: E402
 from shared import die, use_shared_python  # noqa: E402
 
 FILLER = re.compile(r"^(э+(-э+)*|э+м+|м+(-м+)*|хм+|uh+|um+|uhm+|erm+|hmm+|ah+|eh+)$", re.I)
@@ -93,7 +95,9 @@ def silences(level: list[float], min_len: float) -> list[tuple[float, float]]:
 
 def listen(path: Path, model, lang: str | None) -> dict:
     """Speech is recognized piece by piece between pauses: whisper smooths repeats away inside one piece, while a
-    false start almost always ends with a short hesitation and becomes a piece of its own."""
+    false start almost always ends with a short hesitation and becomes a piece of its own. Without a video card a piece
+    takes as long as half a minute of speech, so what is heard is kept in <recording>.heard.json until the end: an agent
+    stops a long command, and the same command goes on from there."""
     import transcribe  # same folder: decoding and model loading
     audio = transcribe.decode(path)
     sr = transcribe.SR
@@ -105,19 +109,31 @@ def listen(path: Path, model, lang: str | None) -> dict:
         if s0 - t > 0.08:
             pieces.append((t, s0))
         t = e0
-    words, sounds = [], []
-    for a, b in pieces:
+    words, sounds, t0, new = [], [], time.time(), 0
+    cache = path.with_name(path.stem + ".heard.json")
+    try:
+        heard = json.loads(cache.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        heard = {}
+    for n, (a, b) in enumerate(pieces, 1):
         p0, p1 = max(0.0, a - 0.05), min(total, b + 0.05)
-        segs, _ = model.transcribe(audio[int(p0 * sr):int(p1 * sr)], language=lang, word_timestamps=True,
-                                   vad_filter=False, initial_prompt=PROMPT.get(lang or ""),
-                                   condition_on_previous_text=False)
-        found = [w for s in segs for w in (s.words or []) if w.word.strip()]
-        for w in found:
-            words.append({"i": len(words), "text": w.word.strip(), "start": round(float(p0 + w.start), 3),
-                          "end": round(float(min(p1, p0 + w.end)), 3)})
-        if not found:
+        piece = audio[int(p0 * sr):int(p1 * sr)]
+        key = hashlib.sha1(piece.tobytes()).hexdigest()
+        if key not in heard:
+            if new in (0, 1) or new % 10 == 0:
+                left = f", осталось около {(time.time() - t0) / new * (len(pieces) - n + 1) / 60:.0f} мин" if new else ""
+                print(f"Слушаю кусок {n} из {len(pieces)}{left}", file=sys.stderr, flush=True)
+            segs, _ = model.transcribe(piece, language=lang, word_timestamps=True, vad_filter=False,
+                                       initial_prompt=PROMPT.get(lang or ""), condition_on_previous_text=False)
+            heard[key] = [[w.word.strip(), float(w.start), float(w.end)] for s in segs for w in (s.words or []) if w.word.strip()]
+            cache.write_text(json.dumps(heard, ensure_ascii=False), encoding="utf-8")
+            new += 1
+        for text, start, end in heard[key]:
+            words.append({"i": len(words), "text": text, "start": round(p0 + start, 3), "end": round(min(p1, p0 + end), 3)})
+        if not heard[key]:
             sounds.append({"id": f"s{len(sounds) + 1}", "start": a, "end": b})
     pauses = [{"id": f"p{n}", "start": a, "end": b} for n, (a, b) in enumerate(quiet, 1)]
+    cache.unlink(missing_ok=True)
     return {"duration": total, "words": words, "pauses": pauses, "sounds": sounds, "level": level}
 
 
@@ -205,7 +221,7 @@ def ranges(plan: dict, sp: dict) -> tuple[list[dict], set[int]]:
             x = named[c["sound"]]
             a, b, text = x["start"], x["end"], c["sound"]
         else:
-            die(f"не понял вырезку {json.dumps(c, ensure_ascii=False)}: нужны words или sound из tidy.py read")
+            die(f"не понял вырезку {json.dumps(c, ensure_ascii=False)}: нужны words или sound из вывода read")
         cuts.append({"from": a, "to": b, "why": why, "text": text})
     if pz:
         leave = set(pz.get("except") or [])
@@ -317,6 +333,10 @@ def speech_path(src: Path) -> Path:
     return src.with_name(src.stem + ".speech.json")
 
 
+def cuts_path(src: Path) -> Path:
+    return src.with_name(src.stem + ".cuts.json")
+
+
 def cmd_read(a) -> int:
     probe(a.src)
     import transcribe
@@ -329,8 +349,8 @@ def cmd_read(a) -> int:
     h = hints(sp["words"])
     if h:
         print("\nПодсказки — только похоже, решаешь ты по смыслу:\n  " + "\n  ".join(h))
-    print(f"\nДальше: прочитай всё целиком, запиши список вырезок в {a.src.with_name(a.src.stem + '.cuts.json')} и запусти "
-          "tidy.py cut.")
+    print(f"\nДальше: прочитай всё целиком, запиши список вырезок в {cuts_path(a.src)} и запусти "
+          + texts.command("tidy.py", "cut", "--in", a.src.resolve()))
     return 0
 
 
@@ -342,11 +362,11 @@ def cmd_cut(a) -> int:
         die("--out совпадает с исходником: исходник не меняем")
     try:
         sp = json.loads(speech_path(a.src).read_text(encoding="utf-8"))
-        plan = json.loads(a.cuts.read_text(encoding="utf-8-sig"))
+        plan = json.loads((a.cuts or cuts_path(a.src)).read_text(encoding="utf-8-sig"))
     except (OSError, ValueError) as e:
-        die(f"нужны результат tidy.py read и список вырезок: {e}")
+        die(f"нужны результат read ({speech_path(a.src).name}) и список вырезок ({cuts_path(a.src).name}) рядом с записью: {e}")
     if sp.get("size") != a.src.stat().st_size:
-        die("запись изменилась после tidy.py read — запусти read заново")
+        die("запись изменилась после read — повтори: " + texts.command("tidy.py", "read", "--in", a.src.resolve()))
     cuts, gone = ranges(plan, sp)
     end = max(total, sp["duration"]) if video else sp["duration"]
     if cuts and cuts[-1]["to"] >= sp["duration"] - 0.01:
@@ -393,7 +413,7 @@ def main() -> int:
         p.add_argument("--in", dest="src", required=True, type=Path)
         p.add_argument("--model", default="large-v3-turbo")
         p.add_argument("--language", dest="lang", default="ru", help="язык речи; auto — определить")
-    p.add_argument("--cuts", required=True, type=Path, help="список вырезок, который составил агент")
+    p.add_argument("--cuts", type=Path, help="список вырезок; по умолчанию — <запись>.cuts.json рядом с записью")
     p.add_argument("--out", type=Path)
     a = ap.parse_args()
     if not a.src.is_file():

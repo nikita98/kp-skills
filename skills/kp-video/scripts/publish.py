@@ -14,15 +14,12 @@ Input: <video folder>/publish/post.json (references/stages/publish.md): "service
 the service has several accounts of one platform). Log: publish/log.json; a file already posted to a platform is
 skipped without --again. Keys live in ~/.kp-video/keys.env (app.py --open --key NAME) and are never printed.
 
-Exit codes: 0 ok; 1 error; 2 something is not connected (the message says what to do); 3 the video does not fit;
-5 some platforms failed or
-gave no answer (status unknown: the post may be out, a second --go skips it). KP_PUBLISH_BASE=<url> sends every API request to a test server.
-Python 3.10+, stdlib only; ffprobe/ffmpeg are used for checks and faststart when present.
+Exit codes: 0 ok; 1 error; 2 something is not connected (the message says what to do); 5 some platforms failed or gave no answer (status unknown: the post may be out, a second --go skips it).
+Python 3.10+, stdlib only; ffprobe is used for checks when present.
 """
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import re
@@ -33,9 +30,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from guard import protect, require_unchanged  # noqa: E402  approved files are checked by the script itself
-
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+import texts  # noqa: E402
+from guard import file_of, protect, read_json, reel, require_unchanged, sha256, write_json  # noqa: E402  approved files are checked by the script itself
 from buffer_api import BufferClient, BufferUnknown  # noqa: E402
 from shared import load_keys  # noqa: E402
 from smmbox_api import SmmboxClient, SmmboxUnknown  # noqa: E402
@@ -94,54 +90,16 @@ def probe(path: Path) -> dict:
     return info
 
 
-def moov_first(path: Path) -> bool:
-    """True if the moov atom comes before mdat (faster processing on the platforms)."""
-    with path.open("rb") as f:
-        pos = 0
-        while True:
-            head = f.read(8)
-            if len(head) < 8:
-                return False
-            size, kind = int.from_bytes(head[:4], "big"), head[4:]
-            if size == 1:
-                size = int.from_bytes(f.read(8), "big")
-            if kind == b"moov":
-                return True
-            if kind == b"mdat" or size < 8:
-                return False
-            pos += size
-            f.seek(pos)
-
-
-def upload_file(folder: Path, src: Path) -> Path:
-    """publish/upload.mp4: the same streams with moov at the front (ffmpeg -c copy), made once per source."""
-    if moov_first(src) or not shutil.which("ffmpeg"):
-        return src
-    out = folder / "publish" / "upload.mp4"
-    if out.is_file() and out.stat().st_mtime >= src.stat().st_mtime:
-        return out
-    r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(src), "-c", "copy", "-movflags", "+faststart",
-                        str(out)], capture_output=True, text=True, encoding="utf-8", errors="replace")
-    return out if r.returncode == 0 and out.is_file() else src
-
-
-def sha256(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for block in iter(lambda: f.read(1 << 20), b""):
-            h.update(block)
-    return h.hexdigest()
-
-
 def read_log(folder: Path) -> list[dict]:
+    f = folder / "publish" / "log.json"
     try:
-        return json.loads((folder / "publish" / "log.json").read_text(encoding="utf-8-sig"))
-    except (OSError, ValueError):
-        return []
+        return json.loads(f.read_text(encoding="utf-8-sig")) if f.is_file() else []
+    except (OSError, ValueError) as e:  # a broken log must stop the post: it protects from duplicates
+        raise Fail(f"не прочитать журнал публикаций {f}: {e}. Исправь его: без него ролик может выйти второй раз")
 
 
 def write_log(folder: Path, log: list[dict]) -> None:
-    (folder / "publish" / "log.json").write_text(json.dumps(log, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    write_json(folder / "publish" / "log.json", log)
 
 
 def fit(platform: str, info: dict, cfg: dict) -> list[str]:
@@ -178,13 +136,21 @@ def post_text(platform: str, cfg: dict) -> str:
 
 
 # ---------- services ----------
-def pick_service(post: dict) -> str:
+def pick_service(post: dict, want: list[str]) -> str:
+    """The service named in post.json; with both keys - the one where these platforms are connected."""
     s = post.get("service")
     if s:
         if s not in SERVICES:
             raise Fail(f"service: допустимы {', '.join(SERVICES)}", 1)
         return s
-    return "smmbox" if key("SMMBOX_API_KEY") else "buffer"
+    have = [n for n in ("smmbox", "buffer") if key(SERVICES[n][1])]
+    for name in have if len(have) > 1 else []:
+        try:
+            if {a["platform"] for a in Service(name).accounts()} >= set(want):
+                return name
+        except Exception:  # it says what is wrong when it is used
+            pass
+    return have[0] if have else "buffer"
 
 
 class Service:
@@ -194,7 +160,8 @@ class Service:
         self.name = name
         self.title, self.key_name, self.connect_url = SERVICES[name]
         if not key(self.key_name):
-            raise Fail(f"{self.title}: нет {self.key_name} — подключите: python scripts/app.py --open --key {self.key_name} (setup.md, «Публикация»)", 2)
+            raise Fail(f"{self.title}: нет {self.key_name} — подключите: "
+                       + texts.command("app.py", "--open", "--key", self.key_name) + "; как получить ключ — " + texts.read("setup-publish"), 2)
         if name == "buffer":
             self.client = BufferClient(key(self.key_name))
         else:
@@ -227,7 +194,7 @@ class Service:
         out = []
         if account["platform"] == "instagram" and account.get("type") == "profile":
             out.append("личный Instagram: Buffer пришлёт только напоминание в приложение, опубликовать нужно вручную; "
-                       "для автопубликации — профессиональный аккаунт «Автор» (setup.md)")
+                       "для автопубликации — профессиональный аккаунт «Автор»: " + texts.read("setup-publish"))
         return out
 
     def blocking(self, account: dict, cfg: dict) -> list[str]:
@@ -265,14 +232,9 @@ class Service:
         return self.client.post_status(entry["id"], entry.get("channel_id"))
 
 
-def service_for(entry_or_post: dict) -> Service:
-    via = entry_or_post.get("via")
-    return Service(via if via in SERVICES else pick_service(entry_or_post))
-
-
 # ---------- commands ----------
 def cmd_status(a) -> int:
-    print("Публикация (ключи — ~/.kp-video/keys.env, python scripts/app.py --open --tab connect):")
+    print("Публикация (ключи — ~/.kp-video/keys.env):")
     missing = 0
     for name, (title, key_name, url) in SERVICES.items():
         if not key(key_name):
@@ -293,29 +255,28 @@ def cmd_status(a) -> int:
             for x in rows:
                 print(f"    ok  {TITLES[p]}: {x['name']} — id {x['id']}" + (f" ({x['type']})" if x.get("type") else ""))
     if not key("BUFFER_API_KEY") and not key("SMMBOX_API_KEY"):
-        print("Сервис не подключён: Buffer (бесплатно) или SmmBox (платно) — python scripts/app.py --open --key BUFFER_API_KEY")
+        print("Сервис не подключён: Buffer (бесплатно) или SmmBox (платно) — " + texts.command("app.py", "--open", "--key", "BUFFER_API_KEY"))
         return 2
     return 2 if missing else 0
 
 
 def cmd_post(a) -> int:
-    folder = a.folder.resolve()
+    folder = a.folder
     require_unchanged(folder, "публикация")
     pj = folder / "publish" / "post.json"
     try:
         post = json.loads(pj.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError) as e:
-        raise Fail(f"не прочитать {pj}: {e} (формат — references/stages/publish.md)")
-    src = (folder / post.get("file", "")).resolve() if post.get("file") else None
+        raise Fail(f"не прочитать {pj}: {e}. Формат — " + texts.read("publish"))
+    src = file_of(folder, post["file"]).resolve() if post.get("file") else None
     if not src or not src.is_file():
         raise Fail(f"нет файла ролика {post.get('file')!r} (поле file в post.json, путь от папки ролика)")
     want = [p.strip() for p in a.to.split(",")] if a.to else [p for p in PLATFORMS if p in post]
     bad = [p for p in want if p not in PLATFORMS]
     if bad or not want:
         raise Fail(f"площадки {bad or 'не указаны'} — есть {', '.join(PLATFORMS)}")
-    svc = Service(pick_service(post))
-    up = upload_file(folder, src) if a.go else src
-    info = probe(up)
+    svc = Service(pick_service(post, want))
+    info = probe(src)
     digest = sha256(src)
     log = read_log(folder)
     done = {e["platform"]: e for e in log if e.get("sha256") == digest and e.get("status") in
@@ -361,9 +322,13 @@ def cmd_post(a) -> int:
             blocked += 1
         else:
             ready.append(p)
+    e = ((read_json(folder / "progress.json") or {}).get("checkpoints") or {}).get("E")
+    if a.go and e and e.get("status") != "approved":
+        raise Fail("готовый ролик не утверждён (точка E): " + texts.command("progress.py", "next", folder))
     if not a.go:
         print("\n" + ("Готово к публикации: " + ", ".join(TITLES[p] for p in ready) +
-                      ". Покажите это пользователю; публиковать только после его «да»: тот же вызов с --go"
+                      ". Покажите это пользователю; публиковать только после его «да»:\n  "
+                      + texts.command("publish.py", "post", "--folder", folder, *(["--to", a.to] if a.to else []), *(["--again"] if a.again else []), "--go")
                       if ready else "Публиковать нечего."))
         return 2 if blocked else 0
     failed = 0
@@ -374,7 +339,7 @@ def cmd_post(a) -> int:
         entry["channel_id"] = chosen[p]["id"]
         stage = "upload"
         try:
-            asset = svc.upload(up, chosen[p])
+            asset = svc.upload(src, chosen[p])
             stage = "create"
             entry.update(svc.create(chosen[p], asset, cfg, p))
         except Exception as e:  # one platform must not stop the others
@@ -391,12 +356,12 @@ def cmd_post(a) -> int:
         else:
             print(f"  {entry['status']}: {entry.get('url') or entry.get('id')}"
                   + (f" — {entry['note']}" if entry.get("note") else ""))
-    print(f"\nЖурнал: {folder / 'publish' / 'log.json'}. Через 1–2 мин — publish.py check: выход и ссылки.")
+    print(f"\nЖурнал: {folder / 'publish' / 'log.json'}. Через 1–2 мин — выход и ссылки: " + texts.command("publish.py", "check", "--folder", folder))
     return 5 if failed else (2 if blocked else 0)
 
 
 def cmd_check(a) -> int:
-    folder = a.folder.resolve()
+    folder = a.folder
     log = read_log(folder)
     if not log:
         print("Журнала публикаций нет")
@@ -427,18 +392,18 @@ def main() -> int:
         sys.stderr.reconfigure(encoding="utf-8")
     except Exception:
         pass
-    load_keys()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("status", help="что подключено")
     po = sub.add_parser("post", help="предпросмотр; с --go — публикация")
-    po.add_argument("--folder", required=True, type=Path)
+    po.add_argument("--folder", required=True, type=reel)
     po.add_argument("--to", help="площадки через запятую (по умолчанию — те, что есть в post.json)")
     po.add_argument("--go", action="store_true", help="опубликовать (только после «да» пользователя)")
     po.add_argument("--again", action="store_true", help="опубликовать повторно то, что уже есть в журнале")
     ck = sub.add_parser("check", help="обновить статусы из журнала")
-    ck.add_argument("--folder", required=True, type=Path)
+    ck.add_argument("--folder", required=True, type=reel)
     a = ap.parse_args()
+    load_keys(getattr(a, "folder", "."))
     try:
         return {"status": cmd_status, "post": cmd_post, "check": cmd_check}[a.cmd](a)
     except Fail as e:

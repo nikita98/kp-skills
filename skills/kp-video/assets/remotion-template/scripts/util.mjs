@@ -1,4 +1,4 @@
-// Shared helpers for the CLI scripts: ffmpeg/ffprobe/Remotion runners without a shell
+// Shared helpers for the scripts of render.py: JSON files, ffmpeg/ffprobe/Remotion runners without a shell
 // (paths may contain spaces and non-latin characters).
 import {spawnSync} from 'node:child_process';
 import crypto from 'node:crypto';
@@ -13,34 +13,35 @@ export const die = (msg) => {
   process.exit(1);
 };
 
-const run = (cmd, args, {quiet = true, cwd} = {}) => {
-  const r = spawnSync(cmd, args, {
-    cwd,
-    encoding: 'utf8',
-    windowsHide: true,
-    maxBuffer: 256 * 1024 * 1024,
-    stdio: quiet ? 'pipe' : 'inherit',
-  });
-  if (r.error) die(`${path.basename(cmd)} not started: ${r.error.message}`);
-  if (r.status !== 0) {
-    const tail = (r.stderr ?? '').split('\n').slice(-15).join('\n');
-    die(`${path.basename(cmd)} ${args[0] ?? ''} failed (exit ${r.status})${tail ? `:\n${tail}` : ''}`);
+/** JSON of a file; a missing one stops the script, an optional one is null. */
+export const readJson = (file, optional = false) => {
+  if (!fs.existsSync(file)) return optional ? null : die(`not found: ${file}`);
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+  } catch (err) {
+    return die(`invalid JSON in ${file}: ${err.message}`);
   }
+};
+
+const run = (cmd, args) => {
+  const r = spawnSync(cmd, args, {encoding: 'utf8', windowsHide: true, maxBuffer: 256 * 1024 * 1024});
+  if (r.error) die(`${cmd} not started: ${r.error.message}`);
+  if (r.status !== 0) die(`${cmd} failed (exit ${r.status}):\n${r.stderr.split('\n').slice(-15).join('\n')}`);
   return r;
 };
 
 /** Runs ffmpeg, returns stderr (ffmpeg logs there). */
-export const ffmpeg = (args) => run('ffmpeg', ['-hide_banner', '-nostats', ...args]).stderr ?? '';
+export const ffmpeg = (args) => run('ffmpeg', ['-hide_banner', '-nostats', ...args]).stderr;
 
 /** Runs ffprobe, returns stdout. */
-export const ffprobe = (args) => run('ffprobe', ['-v', 'error', ...args]).stdout ?? '';
+export const ffprobe = (args) => run('ffprobe', ['-v', 'error', ...args]).stdout;
 
 // Ctrl+C on Windows (STATUS_CONTROL_C_EXIT): the user stopped the render, do not start it again.
 const STOPPED = [130, 3221225786];
 
 const remotionStatus = (args) => {
   const cli = path.join(ROOT, 'node_modules', '@remotion', 'cli', 'remotion-cli.js');
-  if (!fs.existsSync(cli)) die('Remotion is not installed: python <skill>/scripts/shared.py remotion <project>/remotion');
+  if (!fs.existsSync(cli)) die('Remotion is not linked to this project: run it through render.py of the skill');
   const r = spawnSync(process.execPath, [cli, ...args], {cwd: ROOT, windowsHide: true, stdio: 'inherit'});
   if (r.error) die(`Remotion not started: ${r.error.message}`);
   if (r.signal || STOPPED.includes(r.status)) die('render stopped');
@@ -51,19 +52,16 @@ const remotionStatus = (args) => {
  * Runs the project's Remotion CLI with live output, on the GPU (--gl=angle) unless gl is 'default'.
  * Failed with angle (no GPU or driver, or the known angle memory leak on long renders,
  * https://www.remotion.dev/docs/gl-options) - runs once more in Chrome's default mode.
- * Returns the mode that worked: 'angle' | 'default', or the caller's own --gl.
+ * Returns the mode that worked: 'angle' | 'default'.
  */
 export const remotion = (args, {gl = 'angle'} = {}) => {
-  const own = args.findIndex((a) => a === '--gl' || a.startsWith('--gl='));
-  if (own >= 0) gl = args[own] === '--gl' ? args[own + 1] : args[own].slice(5);
-  else if (gl === 'angle') {
+  if (gl === 'angle') {
     if (remotionStatus([...args, '--gl=angle']) === 0) return 'angle';
     console.log('NOTE: the render with the GPU (--gl=angle) failed, trying once more without it.');
-    gl = 'default';
   }
-  const status = remotionStatus(own >= 0 || gl === 'default' ? args : [...args, `--gl=${gl}`]);
+  const status = remotionStatus(args);
   if (status !== 0) die(`remotion ${args[0]} failed (exit ${status})`);
-  return gl;
+  return 'default';
 };
 
 // The last full render of every composition: patch.mjs draws its pieces in the same mode, so no seam is visible,
@@ -82,24 +80,17 @@ export const renderRecord = (comp) => readModes()[compKey(comp)] ?? {};
 export const saveRenderRecord = (comp, gl) =>
   fs.writeFileSync(MODES, JSON.stringify({...readModes(), [compKey(comp)]: {gl, timeline: timelineHash(comp)}}, null, 1) + '\n');
 
-const readPublic = (...rel) => {
-  try {
-    return JSON.parse(fs.readFileSync(path.join(ROOT, 'public', ...rel), 'utf8').replace(/^\uFEFF/, ''));
-  } catch {
-    return null;
-  }
-};
-export const registryEntry = (comp) =>
-  JSON.parse(fs.readFileSync(path.join(ROOT, 'videos.json'), 'utf8').replace(/^\uFEFF/, '')).find((v) => compKey(v.id) === compKey(comp));
+const inPublic = (...rel) => path.join(ROOT, 'public', ...rel);
+export const registryEntry = (comp) => readJson(path.join(ROOT, 'videos.json')).find((v) => compKey(v.id) === compKey(comp));
 
 /** Everything that changes the whole video at once: scene times, words, captions, brand. A patch of one scene cannot carry it. */
 export const timelineHash = (comp) => {
   const entry = registryEntry(comp);
   if (!entry) return null;
-  const sb = readPublic(entry.id, 'storyboard', 'storyboard.json') ?? {};
-  const {synced_from, ...brand} = readPublic('_brand', 'brand.json') ?? {};
-  const all = [sb.fps, (sb.scenes ?? []).map((s) => [s.id, s.start, s.end]), readPublic(entry.id, 'audio', 'words.json')?.words,
-    readPublic(entry.id, 'audio', 'captions.json'), brand, entry.kit];
+  const sb = readJson(inPublic(entry.id, 'storyboard', 'storyboard.json'));
+  const {synced_from, ...brand} = readJson(inPublic('_brand', 'brand.json'));
+  const [words, captions] = ['words.json', 'captions.json'].map((name) => readJson(inPublic(entry.id, 'audio', name), true)); // null without a voice
+  const all = [sb.fps, (sb.scenes ?? []).map((s) => [s.id, s.start, s.end]), words?.words, captions, brand, entry.kit];
   return crypto.createHash('sha256').update(JSON.stringify(all)).digest('hex').slice(0, 16);
 };
 
@@ -116,7 +107,7 @@ export const parseArgs = (argv, flags = []) => {
     if (!m) positional.push(argv[k]);
     else if (m[2] !== undefined) opts[m[1]] = m[2];
     else if (flags.includes(m[1])) opts[m[1]] = true;
-    else opts[m[1]] = opts[m[1]] === undefined ? argv[++k] : `${opts[m[1]]},${argv[++k]}`; // --scene a --scene b
+    else opts[m[1]] = argv[++k];
   }
   return {opts, positional};
 };

@@ -57,6 +57,9 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import shared
+from shared import die  # noqa: E402
+import texts
+from guard import any_folder
 
 UA = "kp-video-footage/1.1 (https://github.com/nikita98/kp-skills)"
 BROWSER_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -78,11 +81,6 @@ def web_url(url: str) -> str:
         host = p.netloc.encode("idna").decode()
     q = lambda s: urllib.parse.quote(s, safe="%/:=&?~+!$,;'@()*[]|")
     return urllib.parse.urlunsplit((p.scheme, host, q(p.path), q(p.query), ""))
-
-
-def die(msg: str, code: int = 1) -> None:
-    print(f"ОШИБКА: {msg}", file=sys.stderr)
-    sys.exit(code)
 
 
 # ---------- http ----------
@@ -296,7 +294,7 @@ def cmd_search_images(a) -> int:
         print(f"  ! {n}")
     if not found:
         print("Ничего не найдено: ищи веб-поиском и скачай по ссылке на страницу или файл "
-              "(footage.py image --url …).")
+              "(image --url …).")
     if a.folder:
         p = a.folder / "assets" / "footage_candidates.json"
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -503,7 +501,7 @@ def ytdlp_advice(stderr: str) -> str:
         return "ролик закрыт для этой страны или адреса: включи VPN или возьми ролик с другой площадки"
     if "unavailable" in low or "removed" in low or "404" in low:
         return "ролик удалён или закрыт: возьми другой из find-videos"
-    return "возьми другой ролик из find-videos; если ошибка у всех роликов — обнови yt-dlp: python shared.py yt-dlp -U"
+    return "возьми другой ролик из find-videos; если ошибка у всех роликов — обнови yt-dlp: " + texts.command("shared.py", "yt-dlp", "-U")
 
 
 def source_for(folder: Path, url: str, allow_long: bool) -> tuple[Path, dict]:
@@ -564,7 +562,7 @@ def cut_text(c: list[float]) -> str:
 
 def cmd_fetch(a) -> int:
     if not shutil.which("ffmpeg"):
-        die("нет ffmpeg (references/setup.md)")
+        die("нет ffmpeg: " + texts.read("setup", "Установка"))
     src, meta = source_for(a.folder, a.url, a.long)
     dur = meta["duration"] or probe_duration(src)
     t0 = seconds(a.start) if a.start else 0.0
@@ -593,7 +591,8 @@ def cmd_fetch(a) -> int:
         print("  ! лист кадров не собрался — смотри ролик в плеере агента или задай --from/--to")
     print("Смены планов (с): " + (", ".join(cut_text(c) for c in cuts) or "не найдены"))
     print("Выбери момент: 1–4 с, внутри одного плана или от смены до смены, без чужих титров и логотипов площадки. "
-          "Точнее — тот же fetch с --from/--to вокруг момента. Затем footage.py clip --from … --to …")
+          "Точнее — тот же fetch с --from и --to вокруг момента. Затем:\n  "
+          + texts.command("footage.py", "clip", "--folder", a.folder, "--url", a.url, "--from", "<с>", "--to", "<с>", "--name", "<латиницей>"))
     return 0
 
 
@@ -612,7 +611,7 @@ def cmd_clip(a) -> int:
     if t1 - t0 > 30:
         die("фрагмент длиннее 30 с: для вставки нужен кусок 1–6 с; задай точнее --from и --to")
     if not shutil.which("ffmpeg"):
-        die("нет ffmpeg (references/setup.md)")
+        die("нет ffmpeg: " + texts.read("setup", "Установка"))
     rec0 = {"kind": "clip", "url": a.url, "source": a.url, "from": round(t0, 3), "to": round(t1, 3)}
     if dup := find_record(a.folder, rec0):
         print(f"Уже есть: {dup['id']} {dup['file']}")
@@ -659,9 +658,9 @@ def main() -> int:
     p = sub.add_parser("search-images", help="бесплатный поиск фото: Pixabay (нужен ключ), поиск картинок в интернете, Openverse, Wikimedia Commons")
     p.add_argument("--query", required=True, action="append", help="можно несколько раз: все запросы — в один лист")
     p.add_argument("--limit", type=int, default=12, help="картинок на запрос с одного источника")
-    p.add_argument("--folder", type=Path); p.set_defaults(fn=cmd_search_images)
+    p.add_argument("--folder", type=any_folder); p.set_defaults(fn=cmd_search_images)
     p = sub.add_parser("image", help="скачать картинку по ссылке на файл или на страницу в assets/img/")
-    p.add_argument("--folder", required=True, type=Path); p.add_argument("--url", required=True)
+    p.add_argument("--folder", required=True, type=any_folder); p.add_argument("--url", required=True)
     p.add_argument("--name"); p.add_argument("--page", help="страница, где нашли картинку (пишется в source)")
     p.add_argument("--min-size", type=int, default=700, help="меньше по длинной стороне не брать (для поста хватает 600)")
     p.set_defaults(fn=cmd_image)
@@ -669,11 +668,11 @@ def main() -> int:
     p.add_argument("--query", required=True); p.add_argument("--limit", type=int, default=10)
     p.add_argument("--site", choices=["youtube", "dailymotion"], default="youtube",
                    help="dailymotion — если YouTube не даёт скачать")
-    p.add_argument("--folder", type=Path); p.set_defaults(fn=cmd_find_videos)
+    p.add_argument("--folder", type=any_folder); p.set_defaults(fn=cmd_find_videos)
     for name, fn, h in (("fetch", cmd_fetch, "скачать ролик целиком и сделать лист кадров для выбора момента"),
                         ("clip", cmd_clip, "вырезать фрагмент ролика в assets/clips/")):
         p = sub.add_parser(name, help=h)
-        p.add_argument("--folder", required=True, type=Path); p.add_argument("--url", required=True)
+        p.add_argument("--folder", required=True, type=any_folder); p.add_argument("--url", required=True)
         p.add_argument("--long", action="store_true", help=f"разрешить ролик длиннее {LONG_S // 60} мин")
         p.add_argument("--from", dest="start", required=name == "clip",
                        help="начало, с или м:с" + ("" if name == "clip" else " — лист кадров только этого отрезка"))
@@ -682,7 +681,7 @@ def main() -> int:
             p.add_argument("--name")
         p.set_defaults(fn=fn)
     p = sub.add_parser("list", help="что уже взято")
-    p.add_argument("--folder", required=True, type=Path); p.set_defaults(fn=cmd_list)
+    p.add_argument("--folder", required=True, type=any_folder); p.set_defaults(fn=cmd_list)
     a = ap.parse_args()
     return a.fn(a)
 

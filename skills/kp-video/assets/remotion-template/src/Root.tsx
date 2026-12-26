@@ -1,4 +1,4 @@
-// One composition and one cover per entry of videos.json (filled by `npm run sync`).
+// One composition and one cover per entry of videos.json (filled by scripts/sync-video.mjs).
 // Adding a video = a registry entry + data in public/<video_id>/, no code changes.
 import React from 'react';
 import {Composition, Folder, Still} from 'remotion';

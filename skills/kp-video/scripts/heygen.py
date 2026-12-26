@@ -2,28 +2,31 @@
 HeyGen plan) does every call to HeyGen; this script prepares what the agent sends and turns what came back into
 project files. No API key, no requests to api.heygen.com.
 
-  python heygen.py text --script script/script_v1.json --out audio [--pron ../../../../user/pronunciation.json]
-        [--probe audio/probe.json --pick 2 | --speed 1.1 --expressiveness 0.6] [--professional]
-      text for create_speech (hook + blocks, markup applied) -> audio/tts_text.txt, parameters -> audio/tts_next.json;
-      before a hook is chosen prints the length for every hook and writes nothing
-  python heygen.py text --script script/script_v1.json --block 1 [--text "..."]      text of one paragraph for a probe
-  python heygen.py voice --response audio/tts_new.json --out audio
-      the saved create_speech result (with word timings) -> voice.wav, words.json, captions.json;
+  python heygen.py text --folder <reel> --block 1
+      text of one paragraph for a probe of the voice; --text "…" - an own paragraph
+  python heygen.py probe-save --folder <reel> --n 1 --speed 1.0 --expressiveness 1.0
+      the saved answer audio/probe_1.json -> audio/probe_1.wav and a line in audio/probe.json
+  python heygen.py text --folder <reel> --voice <voice_id> --pick 2 [--professional]
+      text for create_speech (hook + blocks, markup and the user's pronunciation.json applied) -> audio/tts_text.txt, the
+      parameters of the probe -> audio/tts_next.json. Without --voice and --pick: the voice the user has approved
+      (user.md, «Голос HeyGen»); --speed and --expressiveness set them by hand
+  python heygen.py voice --folder <reel>
+      the saved answer audio/tts_new.json (with word timings) -> voice.wav, words.json, captions.json;
       the previous voice-over moves to audio/old/<time>/
-  python heygen.py probe-save --response audio/probe_1.json --n 1 --speed 1.0 --expressiveness 1.0 --out audio
-  python heygen.py segments --folder .
+  python heygen.py segments --folder <reel>
       after the storyboard: one segment per scene with shot "avatar" or "overlay" -> avatar/segments.json and
       avatar/<scene>.wav. A scene cut inside a word moves to the nearest pause (storyboard.json is corrected); the scene
       and its clip always have the same bounds. Clips already downloaded for unchanged scenes are kept.
-  python heygen.py upload-list --segments avatar/segments.json [--look <id>] [--only s01,s05] [--allow-long]
-      files for create_asset_upload_batch (filename, content_type, size_bytes) and the plan of every clip
-  python heygen.py upload --batch avatar/upload_batch.json --segments avatar/segments.json
-      PUT every file to its presigned upload_url from the saved create_asset_upload_batch result
-  python heygen.py clip --segments avatar/segments.json --id s01 --url <video_url> [--job <video_id>]
+  python heygen.py upload-list --folder <reel> [--look <id>] [--motion-prompt "…"] [--only s01,s05] [--allow-long]
+      files for create_asset_upload_batch (filename, content_type, size_bytes) and the plan of every clip; without --look:
+      the look the user has approved (user.md, «Образ HeyGen»)
+  python heygen.py upload --folder <reel>
+      PUT every file to its presigned upload_url from the saved answer avatar/upload_batch.json
+  python heygen.py clip --folder <reel> --id s01 --url <video_url> [--job <video_id>]
       download a finished clip from get_video, write its duration into segments.json
 
-Run the commands from the video folder: paths in segments.json are written from it.
-
+<reel>: the folder of the video, from any place. Answers of the connector are saved by the agent as they are, under the
+names above (--response <file>: another one). The script is the newest script/script_vN.json (--script: another one).
 Per-segment overrides in segments.json: "look", "motion_prompt", "engine".
 Voice: the whole script in one create_speech call. Avatar video: ONLY the segments where the talking head is on
 screen (about 30% of the voice); montage parts get no avatar video. `upload-list` refuses segments longer than 60%
@@ -45,28 +48,31 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from guard import protect, require_unchanged  # noqa: E402  approved files are checked by the script itself
+import style  # noqa: E402
+import texts  # noqa: E402
+from guard import file_of, protect, reel, require_unchanged, script_of  # noqa: E402  approved files are checked by the script itself
+from shared import die  # noqa: E402
+from storyboard import board  # noqa: E402
 
 MARKUP = re.compile(r"\{([^{}|]+)\|([^{}]+)\}")
 SPEED_RANGE = (0.75, 1.25)  # create_speech `speed`
 EXPR_RANGE = (0.0, 1.0)  # create_speech `expressivenessBoost`
 UA = "kp-video-heygen/2.0"
+VOICE, LOOK = "Голос HeyGen", "Образ HeyGen"  # lines of user.md, written when the user approves the voice and the test
 
 
 # ---------- helpers ----------
 
-def die(msg: str) -> None:
-    print(f"ОШИБКА: {msg}", file=sys.stderr)
-    sys.exit(1)
-
-
 def download(url: str, dst: Path) -> None:
+    """Into a file next to it first: a broken download never takes the place of what is already there."""
     dst.parent.mkdir(parents=True, exist_ok=True)
-    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    req, part = urllib.request.Request(url, headers={"User-Agent": UA}), dst.with_name(dst.name + ".part")
     try:
-        with urllib.request.urlopen(req, timeout=600) as r, open(dst, "wb") as f:
+        with urllib.request.urlopen(req, timeout=600) as r, open(part, "wb") as f:
             shutil.copyfileobj(r, f)
+        part.replace(dst)
     except (urllib.error.URLError, OSError) as e:
+        part.unlink(missing_ok=True)
         die(f"не скачалось {url[:80]}…: {getattr(e, 'reason', e)}. Ссылки HeyGen временные — запроси свежую "
             "(get_video для клипа; для озвучки — новый вызов не нужен, если ссылка из ответа ещё жива)")
 
@@ -80,8 +86,21 @@ def tool(name: str) -> str:
 
 def media_duration(path: Path) -> float:
     out = subprocess.run([tool("ffprobe"), "-v", "error", "-show_entries", "format=duration",
-                          "-of", "default=nw=1:nk=1", str(path)], capture_output=True, text=True, check=True)
-    return float(out.stdout.strip())
+                          "-of", "default=nw=1:nk=1", str(path)], capture_output=True, text=True)
+    try:
+        return float(out.stdout.strip())
+    except ValueError:
+        die(f"{path.name} — не видео и не звук: {out.stderr.strip()[:200]}")
+
+
+def playable(new: Path) -> float:
+    """Seconds of the file just downloaded; a page with an error instead of it is deleted, the earlier file stays."""
+    try:
+        return media_duration(new)
+    except SystemExit:
+        new.unlink(missing_ok=True)
+        print("Прежний файл цел. Запроси свежую ссылку и повтори команду.", file=sys.stderr)
+        raise
 
 
 def write_json(path: Path, obj) -> None:
@@ -180,40 +199,79 @@ def _norm(t: str) -> str:
     return re.sub(r"[^\w]+", " ", t.lower()).strip()
 
 
-def hook_repeated(hook: str, first_block: str) -> bool:
-    h, b = _norm(hook), _norm(first_block)
-    return bool(h) and (b == h or b.startswith(h + " "))
+def hook_end(block: str, hook: str) -> int | None:
+    """Where the hook ends when the block begins with it."""
+    ends = [m.start() for m in re.finditer(r"\s|$", block) if _norm(block[:m.start()]) == _norm(hook) != ""]
+    return ends[-1] if ends else None
 
 
-def load_script_text(script_path: Path, hook_id: str | None = None, lenient: bool = False) -> str:
+def without_hook(block: str, hooks: list[str]) -> str:
+    """The first block without a hook it begins with: the voice must not say the hook twice. Only a finished phrase is
+    cut; «Ты теряешь деньги каждый день» stays whole after the hook «Ты теряешь деньги» (load_script_text)."""
+    for hook in hooks:
+        end = hook_end(block, hook)
+        if end is not None and re.search(r"[.!?…:;—–\n]$", block[:end].rstrip(" ") + block[end:end + 1].strip(" ")) or end == len(block):
+            return block[end:].lstrip(" \t\r\n—–-.,:;!?…")
+    return block
+
+
+def script_blocks(s: dict) -> tuple[list[dict], list[str]]:
+    """(hooks, texts of the blocks); the hook stands only in hooks, whatever the agent wrote."""
+    hooks = [h for h in s.get("hooks") or [] if str(h.get("text") or "").strip()]
+    blocks = [str(b.get("text") or "").strip() for b in s.get("blocks") or []]
+    if blocks:
+        blocks[0] = without_hook(blocks[0], [h["text"] for h in hooks])
+    return hooks, [b for b in blocks if b]
+
+
+def chosen_hook(hooks: list[dict], hook_id: str | None = None) -> dict | None:
+    """The only hook needs no mark; of several the user chooses."""
+    if hook_id or len(hooks) > 1:
+        return next((h for h in hooks if (h.get("id") == hook_id if hook_id else h.get("chosen"))), None)
+    return hooks[0] if hooks else None
+
+
+def script_problem(script: Path) -> str | None:
+    """What stops the point B: the voice could not be made from this script."""
+    try:
+        s = json.loads(script.read_text(encoding="utf-8-sig"))
+        hooks, blocks = script_blocks(s)
+    except (OSError, ValueError, AttributeError) as err:
+        return f"не читается ({err}). Формат — {texts.read('script', 'Файлы')}"
+    if not hooks and not blocks:
+        return f"в сценарии нет текста (hooks, blocks). Формат — {texts.read('script', 'Файлы')}"
+    if hooks and not chosen_hook(hooks):
+        return ("не отмечен хук, который выбрал пользователь: поставь ему \"chosen\": true в этом же файле и повтори. "
+                "Хуки: " + "; ".join(f"{h.get('id')} «{h['text']}»" for h in hooks))
+    return None
+
+
+def load_script_text(script_path: Path, hook_id: str | None = None) -> str:
     """Display text with markup: chosen hook + blocks, one per line. hook_id picks a hook regardless of 'chosen'."""
-    s = read_json(script_path)
-    hooks = s.get("hooks") or []
-    blocks = [b["text"] for b in s.get("blocks", []) if b.get("text", "").strip()]
-    if hook_id:
-        chosen = [h for h in hooks if h.get("id") == hook_id]
-        if not chosen:
-            die(f"в сценарии нет хука {hook_id}")
-    else:
-        chosen = [h for h in hooks if h.get("chosen")]
-        if hooks and not chosen:
-            die("в сценарии не выбран хук (hooks[].chosen)")
-    if chosen and blocks and hook_repeated(chosen[0]["text"], blocks[0]):
-        msg = (f"хук «{chosen[0]['text']}» повторяется в начале первого блока — голос прочитает его дважды. "
-               "Хук хранится только в hooks[], блоки начинаются после него (references/stages/script.md).")
-        if not lenient:
-            die(msg + " Исправь сценарий (новая версия _vN) и покажи пользователю.")
-        print("ВНИМАНИЕ: " + msg, file=sys.stderr)
-    parts = [h["text"] for h in chosen] + blocks
-    return "\n".join(p.strip() for p in parts if p.strip())
+    if problem := script_problem(script_path) if not hook_id else None:
+        die(f"{script_path.name}: {problem}")
+    hooks, blocks = script_blocks(read_json(script_path))
+    hook = chosen_hook(hooks, hook_id)
+    if hook_id and not hook:
+        die(f"в сценарии нет хука {hook_id}")
+    said = hook and blocks and hook_end(blocks[0], hook["text"]) is not None  # the block goes on with the same words
+    return "\n".join([hook["text"].strip(), *blocks] if hook and not said else blocks)
+
+
+PROBE = 150  # characters: a voice cannot be judged by less
 
 
 def load_block_text(script_path: Path, n: int) -> str:
-    """Text of the n-th (1-based) entry of blocks[] without the hook."""
-    blocks = [b["text"].strip() for b in read_json(script_path).get("blocks", []) if b.get("text", "").strip()]
+    """Text of the n-th (1-based) block without the hook; a short one goes with the next ones."""
+    blocks = script_blocks(read_json(script_path))[1]
     if not 1 <= n <= len(blocks):
         die(f"в сценарии блоков: {len(blocks)}, запрошен {n}")
-    return blocks[n - 1]
+    text = blocks[n - 1]
+    for more in blocks[n:]:
+        if len(text) >= PROBE:
+            break
+        text += "\n\n" + more
+    return text
 
 
 def apply_pron(text: str, pron: dict[str, str]) -> str:
@@ -299,13 +357,15 @@ def words_from_times(display: str, mp: list[int], tts_time: dict[int, tuple[floa
     return words
 
 
-def words_from_api_words(display: str, api_words: list[dict]) -> list[dict]:
-    disp_words = [m.group(0) for m in re.finditer(r"\S+", display) if re.search(r"\w", m.group(0))]
-    if len(disp_words) != len(api_words):
-        die(f"слов в тексте {len(disp_words)}, в ответе HeyGen {len(api_words)}: нужны таймкоды символов "
+def words_from_api_words(display: str, tts: str, mp: list[int], api_words: list[dict]) -> list[dict]:
+    """Display words from the times of the spoken ones: {29|двадцать девять} is one word on the screen and two in the voice."""
+    spoken = [m for m in re.finditer(r"\S+", tts) if re.search(r"\w", m.group(0))]
+    api_words = [w for w in api_words if re.search(r"\w", re.sub(r"<[^<>]*>", "", str(w.get("text") or w.get("word") or "x")))]
+    if len(spoken) != len(api_words):
+        die(f"слов в тексте {len(spoken)}, в ответе HeyGen {len(api_words)}: нужны таймкоды символов "
             "(create_speech с withTimestamps: true)")
-    return [{"i": i, "text": d, "start": round(float(w["start_time"]), 3), "end": round(float(w["end_time"]), 3)}
-            for i, (d, w) in enumerate(zip(disp_words, api_words))]
+    return words_from_times(display, mp, {i: (float(w["start_time"]), float(w["end_time"]))
+                                          for m, w in zip(spoken, api_words) for i in range(m.start(), m.end())})
 
 
 def captions(words: list[dict]) -> list[dict]:
@@ -324,66 +384,114 @@ def check_ranges(speed, expr) -> None:
         die(f"expressiveness {expr} вне диапазона {EXPR_RANGE[0]}–{EXPR_RANGE[1]}")
 
 
-def load_pron(path: str | None) -> dict:
-    return read_json(Path(path)) if path else {}
+def user_file(folder: Path, name: str) -> Path:
+    """<project>/user/<name> of <project>/topics/<topic>/videos/<video>."""
+    return folder.parents[3] / "user" / name if len(folder.parents) > 3 else folder / name
+
+
+def load_pron(folder: Path) -> dict:
+    """The user's brands and names: {"HeyGen": "Хэйджен"}; other keys of the file are notes."""
+    f = user_file(folder, "pronunciation.json")
+    d = read_json(f) if f.is_file() else {}
+    return {k: v for k, v in d.items() if isinstance(v, str) and k and v} if isinstance(d, dict) else {}
+
+
+def saved(folder: Path, label: str) -> list[str]:
+    """Values of a line of user.md written by approved_voice or approved_look: "<id>, speed 1.1, expressiveness 0.6"."""
+    value = style.line_value(style.text_of(user_file(folder, "user.md")), label) or ""
+    return [x.strip() for x in value.split(",")] if value else []
+
+
+def approved_voice(folder: Path) -> tuple[str, str] | None:
+    """(label, value) of the line about the voice of this reel for user.md."""
+    f = folder / "audio" / "tts_request.json"
+    req = read_json(f) if f.is_file() else {}
+    if not req.get("voice"):
+        return None
+    par = req.get("params", {})
+    return VOICE, ", ".join([req["voice"], *(f"{name} {par[key]}" for name, key in (
+        ("speed", "speed"), ("expressiveness", "expressivenessBoost")) if par.get(key) is not None)])
+
+
+def approved_look(folder: Path) -> tuple[str, str] | None:
+    f = folder / "avatar" / "segments.json"
+    looks = [s["look"] for s in (read_json(f) if f.is_file() else []) if s.get("service") == "heygen" and s.get("look")]
+    return (LOOK, max(looks, key=looks.count)) if looks else None
 
 
 def cmd_text(a) -> None:
-    pron = load_pron(a.pron)
+    pron = load_pron(a.folder)
     if a.text or a.block:
         # one paragraph for a probe: nothing is written, the agent calls create_speech per variant
-        marked = apply_pron(a.text.strip() if a.text else load_block_text(Path(a.script), a.block), pron)
+        marked = apply_pron(a.text.strip() if a.text else load_block_text(script_of(a.folder, a.script), a.block), pron)
         _, tts, _ = build_texts(marked)
-        print(f"Текст пробы ({len(tts)} символов) — передай в create_speech как есть (без withTimestamps):\n{tts}")
+        print(f"Текст пробы ({len(tts)} символов) — передай в create_speech_without_player как есть:\n{tts}")
         return
-    if not a.script:
-        die("нужен --script (или --text / --block для пробы)")
-    require_unchanged(a.script, "текст для озвучки")
-    sj = read_json(Path(a.script))
-    hooks = sj.get("hooks") or []
-    if hooks and not any(h.get("chosen") for h in hooks):
+    script = script_of(a.folder, a.script)
+    require_unchanged(a.folder, "текст для озвучки")
+    hooks, _ = script_blocks(read_json(script))
+    if hooks and not chosen_hook(hooks):
         print("Хук ещё не выбран — объём для каждого варианта:")
         for h in hooks:
-            _, t, _ = build_texts(apply_pron(load_script_text(Path(a.script), h.get("id"), True), pron))
+            _, t, _ = build_texts(apply_pron(load_script_text(script, h.get("id")), pron))
             print(f"  {h.get('id')}: {len(t)} символов — «{h.get('text')}»")
         return
-    speed, expr = a.speed, a.expressiveness
-    if a.probe:
-        probe = read_json(Path(a.probe))
-        if a.pick is None:
-            die("с --probe нужен --pick <номер пробы>")
-        row = next((v for v in probe.get("variants", []) if v.get("n") == a.pick), None)
+    voice, speed, expr = a.voice, a.speed, a.expressiveness
+    if a.pick is not None:
+        pj = a.folder / "audio" / "probe.json"
+        row = next((v for v in (read_json(pj) if pj.is_file() else {}).get("variants", []) if v.get("n") == a.pick), None)
         if not row:
-            die(f"в {a.probe} нет пробы {a.pick}")
+            die(f"в {pj} нет пробы {a.pick}: сначала probe-save")
         speed = speed if speed is not None else row.get("speed")
         expr = expr if expr is not None else row.get("expressiveness_boost")
+    known = saved(a.folder, VOICE)
+    if known and voice in (None, known[0]):
+        voice = known[0]
+        for x in known[1:] if a.pick is None else ():
+            name, _, value = x.partition(" ")
+            try:
+                speed = float(value) if name == "speed" and speed is None else speed
+                expr = float(value) if name == "expressiveness" and expr is None else expr
+            except ValueError:
+                die(f"в user.md не понял «{VOICE}: … {x}»: нужно «speed 1.1» или «expressiveness 0.6»")
+    if not voice:
+        die(f"не задан голос: --voice <voice_id> из list_voices. После «да» на озвучку он сам запишется в user.md, «{VOICE}»")
     if a.professional:
         expr = None  # expressivenessBoost works for instant voices only
     check_ranges(speed, expr)
-    marked = apply_pron(load_script_text(Path(a.script)), pron)
+    marked = apply_pron(load_script_text(script), pron)
     _, tts, _ = build_texts(marked)
     if len(tts) > 10000:
         die(f"текст {len(tts)} символов, create_speech принимает до 10 000")
-    out = Path(a.out)
+    out = a.folder / "audio"
     out.mkdir(parents=True, exist_ok=True)
     (out / "tts_text.txt").write_text(tts, encoding="utf-8")
-    params = {"withTimestamps": True, "language": a.language}
+    params = {"withTimestamps": True, "language": "ru"}
     if speed is not None:
         params["speed"] = speed
     if expr is not None:
         params["expressivenessBoost"] = expr
-    write_json(out / "tts_next.json", {"script": Path(a.script).as_posix(), "marked": marked, "pron": a.pron,
-                                       "probe": a.probe, "pick": a.pick, "params": params})
-    print(f"Озвучка: {len(tts)} символов. Текст — {(out / 'tts_text.txt').as_posix()} (передай в create_speech "
-          f"дословно, параметр text).")
-    print("Параметры create_speech: voiceId=<клон пользователя>, " + ", ".join(f"{k}={v}" for k, v in params.items()))
+    write_json(out / "tts_next.json", {"script": script.relative_to(a.folder).as_posix() if script.is_relative_to(a.folder) else str(script),
+                                       "marked": marked, "voice": voice, "pick": a.pick, "params": params})
+    print(f"Озвучка: {len(tts)} символов. Текст — {(out / 'tts_text.txt').as_posix()}: передай его в create_speech дословно "
+          "(параметр text).")
+    print(f"Параметры create_speech: voiceId={voice}, " + ", ".join(f"{k}={v}" for k, v in params.items()))
     print(f"Ответ инструмента сохрани целиком в {(out / 'tts_new.json').as_posix()}, затем: "
-          f"heygen.py voice --response {(out / 'tts_new.json').as_posix()} --out {out.as_posix()}")
+          + texts.command("heygen.py", "voice", "--folder", a.folder))
+
+
+def answer(a, default: Path, tool_name: str) -> Path:
+    """The saved answer of a connector tool."""
+    f = file_of(a.folder, a.response) if a.response else default
+    if not f.is_file():
+        die(f"нет ответа {tool_name}: сохрани его целиком, как пришёл, в {default.as_posix()} и повтори")
+    return f
 
 
 def fetch_wav(url: str, wav: Path) -> None:
     raw = wav.with_name(wav.stem + "_download")
     download(url, raw)
+    playable(raw)
     subprocess.run([tool("ffmpeg"), "-v", "error", "-y", "-i", str(raw), "-c:a", "pcm_s16le", str(wav)], check=True)
     raw.unlink(missing_ok=True)
 
@@ -404,10 +512,15 @@ def keep_previous(out: Path) -> None:
 
 
 def cmd_voice(a) -> None:
-    out = Path(a.out)
-    protect(out, [out / "voice.wav", out / "words.json", out / "captions.json"], "heygen.py voice")
+    out = a.folder / "audio"
+    protect(out, [out / "voice.wav", out / "words.json", out / "captions.json"], "озвучка")
+    if not (out / "tts_next.json").is_file():
+        if (out / "words.json").is_file():
+            die(f"озвучка уже собрана: {(out / 'voice.wav').as_posix()}. Нужна новая — "
+                + texts.command("heygen.py", "text", "--folder", a.folder))
+        die("нет текста этой озвучки: сначала " + texts.command("heygen.py", "text", "--folder", a.folder))
     nxt = read_json(out / "tts_next.json")
-    resp_path = Path(a.response)
+    resp_path = answer(a, out / "tts_new.json", "create_speech")
     resp = unwrap(read_json(resp_path))
     url = audio_url(resp)
     chars = timed(find_key(resp, ("original_characters", "characters", "character_timestamps", "char_timestamps")))
@@ -415,10 +528,11 @@ def cmd_voice(a) -> None:
     if not chars and not api_words:
         die("в ответе нет таймкодов: вызови create_speech с withTimestamps: true")
     display, tts, mp = build_texts(nxt["marked"])
+    words = words_from_chars(display, tts, mp, chars) if chars else words_from_api_words(display, tts, mp, api_words)
+    wav, new = out / "voice.wav", out / "voice_new.wav"
+    fetch_wav(url, new)  # the earlier voice moves away only when everything of the new one is here
     keep_previous(out)
-    wav = out / "voice.wav"
-    fetch_wav(url, wav)
-    words = words_from_chars(display, tts, mp, chars) if chars else words_from_api_words(display, api_words)
+    new.replace(wav)
     duration = find_key(resp, ("duration", "duration_seconds"))
     params = nxt.get("params", {})
     write_json(out / "words.json", {"source": "voice.wav", "tts": "heygen connector create_speech",
@@ -429,12 +543,8 @@ def cmd_voice(a) -> None:
     (out / "tts_next.json").replace(out / "tts_request.json")
     if resp_path.resolve() != (out / "tts_response.json").resolve():
         resp_path.replace(out / "tts_response.json")
-    if nxt.get("probe") and nxt.get("pick"):
-        pj = Path(nxt["probe"])
-        if pj.is_file():
-            probe = read_json(pj)
-            probe["chosen"] = nxt["pick"]
-            write_json(pj, probe)
+    if nxt.get("pick") and (out / "probe.json").is_file():
+        write_json(out / "probe.json", {**read_json(out / "probe.json"), "chosen": nxt["pick"]})
     interp = sum(1 for w in words if w.get("interpolated"))
     print(f"Готово: {wav.as_posix()} ({media_duration(wav):.2f} с), слов {len(words)}"
           + (f", без точных таймкодов {interp}" if interp else ""))
@@ -442,8 +552,8 @@ def cmd_voice(a) -> None:
 
 def cmd_probe_save(a) -> None:
     check_ranges(a.speed, a.expressiveness)
-    out = Path(a.out)
-    resp = unwrap(read_json(Path(a.response)))
+    out = a.folder / "audio"
+    resp = unwrap(read_json(answer(a, out / f"probe_{a.n}.json", "create_speech_without_player")))
     wav = out / f"probe_{a.n}.wav"
     fetch_wav(audio_url(resp), wav)
     pj = out / "probe.json"
@@ -468,21 +578,21 @@ def quiet_cut(t: float, words: list[dict], total: float) -> float | None:
 
 
 def cmd_segments(a) -> None:
-    folder = Path(a.folder)
+    folder = a.folder
     require_unchanged(folder, "отрезки аватара")
     voice, sb_path = folder / "audio" / "voice.wav", folder / "storyboard" / "storyboard.json"
     if not sb_path.is_file() or not voice.is_file():
         die("нужны storyboard/storyboard.json и audio/voice.wav: отрезки аватара — после раскадровки")
     words = read_json(folder / "audio" / "words.json")["words"]
-    sb, total = read_json(sb_path), media_duration(voice)
-    scenes = sb.get("scenes", [])
+    sb, total = board(folder), media_duration(voice)
+    scenes = sb["scenes"]
     person = [s for s in scenes if s.get("shot") in ("avatar", "overlay")]
     if not person:
         die('в раскадровке нет сцен с shot "avatar" или "overlay" — клипы аватара не нужны')
     out = folder / "avatar" / "segments.json"
     old = read_json(out) if out.is_file() else []
     if any(x.get("service") != "heygen" for x in old):
-        die(f"{out} — отрезки своей записи; своя запись и аватар HeyGen в одном ролике не смешиваются")
+        die(f"{out} — отрезки живой записи; живая запись и аватар HeyGen в одном ролике не смешиваются")
     before = json.dumps(sb, ensure_ascii=False)
     for t in sorted({float(s[k]) for s in person for k in ("start", "end")}):
         new = quiet_cut(min(t, total), words, total)
@@ -526,10 +636,18 @@ def seg_audio(seg_path: Path, s: dict) -> Path:
     return seg_path.parent / Path(s["audio"]).name
 
 
+def segments_of(folder: Path) -> Path:
+    f = folder / "avatar" / "segments.json"
+    if not f.is_file():
+        die("нет отрезков аватара: сначала " + texts.command("heygen.py", "segments", "--folder", folder))
+    return f
+
+
 def cmd_upload_list(a) -> None:
-    seg_path = Path(a.segments)
-    require_unchanged(seg_path, "клипы аватара (кредиты HeyGen)")
+    seg_path = segments_of(a.folder)
+    require_unchanged(a.folder, "клипы аватара (кредиты HeyGen)")
     segs = read_json(seg_path)
+    default_look = a.look or next(iter(saved(a.folder, LOOK)), None)
     only = set(a.only.split(",")) if a.only else None
     todo = [s for s in segs if only is None or s["id"] in only]
     total = sum(s["duration"] for s in segs)
@@ -542,9 +660,9 @@ def cmd_upload_list(a) -> None:
             "сцены с аватаром в раскадровке и собери отрезки заново; нужен аватар на большую часть ролика по просьбе пользователя — --allow-long.")
     files, plan = [], []
     for s in todo:
-        look = s.get("look") or a.look
+        s["look"] = look = s.get("look") or default_look
         if not look:
-            die(f"{s['id']}: не задан образ — поле look в segments.json или --look")
+            die(f"не задан образ: --look <id> из list_avatar_looks. После «да» на тест монтажа он сам запишется в user.md, «{LOOK}»")
         wav = seg_audio(seg_path, s)
         if not wav.is_file():
             die(f"{s['id']}: нет файла {wav}")
@@ -553,12 +671,14 @@ def cmd_upload_list(a) -> None:
         engine = s.get("engine") or a.engine
         plan.append({"id": s["id"], "avatarId": look, "engine": {"type": engine} if isinstance(engine, str) else engine,
                      "motionPrompt": s.get("motion_prompt") or a.motion_prompt, "duration": s["duration"]})
+    write_json(seg_path, segs)  # the look of every clip: approved_look
+    write_json(seg_path.parent / "upload_list.json", [s["id"] for s in todo])
     secs = sum(p["duration"] for p in plan)
     print(f"Аватар: {len(plan)} клипов, {secs:.1f} с видео (кредиты подписки HeyGen).")
     print("1) create_asset_upload_batch, files:")
     print(json.dumps(files, ensure_ascii=False))
-    print(f"   Ответ сохрани целиком в {(seg_path.parent / 'upload_batch.json').as_posix()}, затем heygen.py upload, "
-          "затем complete_asset_batch и get_asset_batch до готовности.")
+    print(f"   Ответ сохрани целиком в {(seg_path.parent / 'upload_batch.json').as_posix()}, затем "
+          + texts.command("heygen.py", "upload", "--folder", a.folder) + ", затем complete_asset_batch и get_asset_batch до готовности.")
     print("2) create_video_from_avatar на каждый клип: audioAssetId из segments.json, aspectRatio 9:16, "
           "resolution 1080p, outputFormat webm (прозрачный фон) — если аватар это поддерживает:")
     for p in plan:
@@ -580,13 +700,14 @@ def batch_items(resp) -> list[dict]:
 
 
 def cmd_upload(a) -> None:
-    seg_path = Path(a.segments)
+    seg_path = segments_of(a.folder)
     segs = read_json(seg_path)
-    items = batch_items(unwrap(read_json(Path(a.batch))))
+    items = batch_items(unwrap(read_json(answer(a, seg_path.parent / "upload_batch.json", "create_asset_upload_batch"))))
     if not items:
         die("в ответе create_asset_upload_batch нет upload_url")
     by_name = {Path(s["audio"]).name: s for s in segs}
-    in_order = [s for s in segs if not s.get("asset_id")]  # without filenames: the order of upload-list
+    order = seg_path.parent / "upload_list.json"  # without filenames: the order of upload-list
+    in_order = [s for i in read_json(order) for s in segs if s["id"] == i] if order.is_file() else segs
     for k, it in enumerate(items):
         s = by_name.get(it["filename"]) if it["filename"] else (in_order[k] if k < len(in_order) else None)
         if s is None:
@@ -609,20 +730,23 @@ def cmd_upload(a) -> None:
 
 
 def cmd_clip(a) -> None:
-    seg_path = Path(a.segments)
+    seg_path = segments_of(a.folder)
     segs = read_json(seg_path)
     s = next((x for x in segs if x["id"] == a.id), None)
     if not s:
         die(f"в {seg_path} нет отрезка {a.id}")
-    ext = a.ext or ("webm" if ".webm" in a.url.split("?")[0] else "mp4")
+    ext = "webm" if ".webm" in a.url.split("?")[0] else "mp4"
     clip = seg_path.parent / f"{a.id}.{ext}"
+    new = clip.with_name(f"{a.id}_new.{ext}")
+    download(a.url, new)
+    seconds = playable(new)
     if clip.is_file():  # an earlier paid clip is kept
         kept = clip.parent / "old" / f"{time.strftime('%Y%m%d-%H%M%S')}_{clip.name}"
         kept.parent.mkdir(exist_ok=True)
         clip.replace(kept)
-    download(a.url, clip)
+    new.replace(clip)
     s["clip"] = f"{seg_path.resolve().parent.name}/{clip.name}"  # from the video folder, wherever the command was run
-    s["clip_duration"] = round(media_duration(clip), 3)
+    s["clip_duration"] = round(seconds, 3)
     if a.job:
         s["job"] = a.job
     write_json(seg_path, segs)
@@ -637,38 +761,39 @@ def main() -> None:
             pass
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    p = sub.add_parser("text", help="текст и параметры для create_speech")
-    p.add_argument("--script"); p.add_argument("--out", default="audio"); p.add_argument("--pron")
+    def command(name: str, fn, help_: str, answers: bool = False) -> argparse.ArgumentParser:
+        p = sub.add_parser(name, help=help_)
+        p.add_argument("--folder", required=True, type=reel, help="папка ролика")
+        if answers:
+            p.add_argument("--response", help="сохранённый ответ инструмента, если он лежит не там, где его ждёт скрипт")
+        p.set_defaults(fn=fn)
+        return p
+
+    p = command("text", cmd_text, "текст и параметры для create_speech")
+    p.add_argument("--script", help="по умолчанию — последний script/script_vN.json")
     p.add_argument("--block", type=int, help="проба: номер блока blocks[]"); p.add_argument("--text", help="проба: свой абзац")
-    p.add_argument("--language", default="ru")
+    p.add_argument("--voice", help="voice_id из list_voices; по умолчанию — утверждённый голос из user.md")
+    p.add_argument("--pick", type=int, help="номер выбранной пробы: её speed и expressiveness")
     p.add_argument("--speed", type=float, help="0.75–1.25")
     p.add_argument("--expressiveness", type=float, help="expressivenessBoost 0–1, только instant-голоса")
     p.add_argument("--professional", action="store_true", help="голос professional: expressivenessBoost не передаётся")
-    p.add_argument("--probe", help="probe.json: взять speed и expressiveness выбранной пробы")
-    p.add_argument("--pick", type=int, help="номер пробы из --probe"); p.set_defaults(fn=cmd_text)
-    p = sub.add_parser("voice", help="ответ create_speech -> voice.wav, words.json, captions.json")
-    p.add_argument("--response", required=True); p.add_argument("--out", default="audio"); p.set_defaults(fn=cmd_voice)
-    p = sub.add_parser("probe-save", help="ответ create_speech для пробы -> probe_<n>.wav")
-    p.add_argument("--response", required=True); p.add_argument("--n", type=int, required=True)
+    command("voice", cmd_voice, "ответ create_speech -> voice.wav, words.json, captions.json", answers=True)
+    p = command("probe-save", cmd_probe_save, "ответ create_speech для пробы -> probe_<n>.wav", answers=True)
+    p.add_argument("--n", type=int, required=True)
     p.add_argument("--speed", type=float); p.add_argument("--expressiveness", type=float)
-    p.add_argument("--out", default="audio"); p.set_defaults(fn=cmd_probe_save)
-    p = sub.add_parser("segments", help="отрезки аватара по сценам раскадровки")
-    p.add_argument("--folder", required=True, help="папка ролика"); p.set_defaults(fn=cmd_segments)
-    p = sub.add_parser("upload-list", help="файлы для create_asset_upload_batch и план клипов")
-    p.add_argument("--segments", required=True)
-    p.add_argument("--look", help="образ по умолчанию; поле look отрезка его перекрывает")
+    command("segments", cmd_segments, "отрезки аватара по сценам раскадровки")
+    p = command("upload-list", cmd_upload_list, "файлы для create_asset_upload_batch и план клипов")
+    p.add_argument("--look", help="образ; по умолчанию — утверждённый из user.md; поле look отрезка его перекрывает")
     p.add_argument("--motion-prompt", help="жесты текстом; поле motion_prompt отрезка перекрывает")
     p.add_argument("--engine", default="heygen-avatar-6-turbo",
                    help="движок аватара, по умолчанию Avatar 6 Turbo; поле engine отрезка перекрывает")
-    p.add_argument("--only")
+    p.add_argument("--only", help="id отрезков через запятую")
     p.add_argument("--allow-long", action="store_true",
                    help="разрешить отрезки длиннее 60%% озвучки (пользователь просит аватар почти на весь ролик)")
-    p.set_defaults(fn=cmd_upload_list)
-    p = sub.add_parser("upload", help="PUT файлов по ссылкам из ответа create_asset_upload_batch")
-    p.add_argument("--batch", required=True); p.add_argument("--segments", required=True); p.set_defaults(fn=cmd_upload)
-    p = sub.add_parser("clip", help="скачать готовый клип по ссылке из get_video")
-    p.add_argument("--segments", required=True); p.add_argument("--id", required=True); p.add_argument("--url", required=True)
-    p.add_argument("--job"); p.add_argument("--ext", choices=["mp4", "webm"]); p.set_defaults(fn=cmd_clip)
+    command("upload", cmd_upload, "PUT файлов по ссылкам из ответа create_asset_upload_batch", answers=True)
+    p = command("clip", cmd_clip, "скачать готовый клип по ссылке из get_video")
+    p.add_argument("--id", required=True); p.add_argument("--url", required=True)
+    p.add_argument("--job")
     a = ap.parse_args()
     a.fn(a)
 

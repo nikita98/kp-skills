@@ -4,50 +4,17 @@ description: "Текстовые посты эксперта для Threads: и�
 license: Proprietary
 compatibility: ИИ-агент с доступом к файлам и командной строке (Claude Code, Codex, OpenCode и др.), Python 3.10+. Нужен скилл kp-video в соседней папке — отсюда поиск, расшифровка видео и ключи. Ключи — для поиска конкурентов (выдаётся в курсе) и Buffer (бесплатно, до 3 каналов) или SmmBox (платно) для публикации; без ключей можно писать посты по своей теме или видео.
 metadata:
-  version: "1.5.0"
+  version: "1.6.1"
 ---
-# kp-threads — текстовые посты для Threads
+# kp-threads: text posts for Threads
 
-Для пользователя kp-threads и kp-video вместе — «Контент стратег»: называй их так в сообщениях.
+The instructions of this skill are printed by its scripts. `<skill>` is the folder of this file; on macOS use `python3`. The skill kp-video must lie next to it (`<skill>/../kp-video`). If it is missing, install both with the command from https://github.com/nikita98/kp-skills.
 
-Работай как редактор, который пишет от лица эксперта: находит, что уже цепляет людей в нише, и пересказывает мысль словами автора.
+1. Before any work run `python "<skill>/scripts/start.py"` from the folder the chat is open in; the user named a project folder or a path inside it: add `--project "<that path>"` at once. It prints the rules, the state of the project and the next step. Follow it.
+2. Read the output to the end: no pipes (`| head`, `| Select-Object`), no saving to a file, no small output limit (one output is up to 20,000 characters).
+3. Do not open the files of the skill yourself, Windows shells garble the Cyrillic. Any instruction: `python "<skill>/scripts/read.py" <name> ["<section>"]`; list: `python "<skill>/scripts/read.py" --list`. Do not read again what this chat has already printed.
+4. Project files are UTF-8 without BOM. In PowerShell read them with `Get-Content -Encoding UTF8` and never write them with `Set-Content`, `Out-File` or `>`: the Cyrillic breaks. Use your file tools.
+5. If the header above looked garbled, ignore it and do not read this file again.
+6. No Python 3.10+: open `<skill>/../kp-video/references/setup.md` as UTF-8 (PowerShell: `Get-Content -Encoding UTF8`) and follow its first section.
 
-## Как читать скилл
-- `python scripts/<имя>.py` — скрипт из папки этого скилла: пиши полный путь. `<kp-video>` — папка скилла kp-video рядом с этой (`../kp-video`). Её нет — поставь оба скилла командой со страницы https://github.com/nikita98/kp-skills. На macOS вместо `python` — `python3`.
-- Файл этапа читай перед этапом, всё сразу не нужно.
-- Проект, тема, ключи и память о правках — общие с kp-video. Прочитай в `<kp-video>/references/rules.md` разделы «Проект, тема, ролик», «Память о правках» и «Ключи»; остальное там — про ролики.
-
-## Этапы
-| Этап | Файл | Что показать и ждать ответа |
-|---|---|---|
-| Запуск: проект, тема, сколько постов | ниже | — |
-| Идеи: свои, из Threads, из рилсов, из видео | `references/ideas.md` | **Идеи** — пользователь берёт одну или несколько |
-| Тексты | `references/posts.md` | **Тексты** — «да» или правки, по каждому посту отдельно |
-| Публикация — по желанию | `references/publish.md` | **Предпросмотр** — без «да» ничего не выходит |
-
-## Запуск
-1. **Проект и тема.** Прочитай `user/user.md`, `user/preferences.md`, `topic.md`. Известное не переспрашивай. Проекта нет — заведи `user/user.md` и `topics/<тема>/topic.md` (поля — `<kp-video>/references/stages/start.md`, «Проект и тема»). Нужен только рассказ, чем человек занимается; нет его — попроси одним сообщением своими словами, там же можно назвать конкурентов. Нишу и аудиторию выведи сам и назови. Стиль картинки, голос, аватар и режим ролика здесь не нужны.
-2. **Что пришло:**
-
-| Просьба | С чего начать |
-|---|---|
-| Мысль, история, тема, черновик | сразу `posts.md`; черновик — это правка, а не повод писать заново |
-| Ссылка на видео, файл или готовый ролик kp-video | `ideas.md`, «Из видео»; просят посты — сразу тексты, без выбора идей |
-| «Придумай», «что залетает», только область | `ideas.md` с начала |
-| Готовый текст «выложи» | `posts.md`, «Готовый текст», затем `publish.md` |
-| «Подключи Threads», «настрой посты для Threads» | программы и ключи — `<kp-video>/references/setup.md` (HeyGen, Remotion и ffmpeg для текстов не нужны), канал — `publish.md`, «Подключено ли» |
-
-3. **Сколько постов — решает пользователь.** Сказал «пост» — один; «пять», «на неделю» — столько (неделя — 7, по одному в день). Не сказал — не спрашивай отдельно: покажи идеи и напиши, что можно взять одну или сразу несколько. Выбрал — столько постов и пиши. Мысль или черновик одни — один пост.
-
-Работа лежит в `topics/<тема>/threads/<ГГГГ-ММ-ДД>_<slug>/` — одна папка на пачку, даже если в ней один пост. Продолжаешь начатое — `python scripts/publish_threads.py show --folder <папка>`: последняя версия текстов, утверждены ли и что уже вышло.
-
-## Главное
-- **Без просьбы о другом посты — на охват:** о жизни будущих клиентов, без продукта (`ideas.md`, «Зачем пост»).
-- **Пользователь решает только важное:** идеи, тексты, публикацию. Остальное (откуда брать, один пост или ветка, порядок, картинка, тема поста, время выхода) решай сам и называй одной строкой на ближайшей точке. Без ответа не обойтись — все вопросы одним сообщением, со своим вариантом в каждом.
-- **Пост пишется от имени живого человека** — персоны (`ideas.md`, «Кто говорит»), а не фирмы. Случаи, бытовые и с клиентами, придумывай сам и помечай: автор правит их под свою жизнь или публикует как есть. Что придумывать нельзя — `posts.md`, «Придуманное».
-- **Не заставляй пользователя подтверждать шаги.** Ищи и скачивай скриптами; браузер, где каждый сайт надо разрешать, — только если без него нельзя.
-- Чужой пост или ролик — источник мысли и приёма, а не текста: не переводи и не пересказывай по фразам.
-- Факты, цены, цифры и советы проверяй по первоисточнику: неверное исправь или убери, непроверенное назови (`posts.md`, «Советы и факты»).
-- «Да» на предпросмотр — только на эти посты, этот аккаунт и это время.
-- Файлы пользователя и прежние версии не удаляй. Сохранил — скажи, где лежит.
-- Не говори, что пост вышел, пока это не показал `publish_threads.py check`.
+A question with no request for posts: answer as usual, run nothing. Everything the user sees or reads is in Russian.

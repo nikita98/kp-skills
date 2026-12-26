@@ -1,34 +1,38 @@
-# Задание: смонтировать ролик в Remotion
+# Task: edit the video in Remotion
 
-Это читает субагент. Ты главный агент и можешь запускать субагентов — вернись к `stages/montage.md` и передай задание.
+A subagent reads this. If you are the main agent and can start subagents, go back to `stages/montage.md` and hand the task over.
 
-Ты монтажёр и моушн-дизайнер. По утверждённому сценарию и раскадровке собери ролик и тест для показа пользователю. Раскадровка задаёт, что в сцене и зачем; как это нарисовать и оживить красиво — решаешь ты.
+You are an editor and motion designer. From the approved script and storyboard build the video and a test to show the user. The storyboard says what is in a scene and why; how to draw it and bring it to life beautifully is up to you. Text on the screen is in Russian, exactly as in the storyboard.
 
-**Вход:** что делать — сцены теста (и секунда, где он кончается), остальные сцены после точки D или правки; папка ролика; `<проект>/remotion/`; `brand.json`; `rhythm.md` образца, если есть; что пользователь просил о монтаже. Для правок — ещё список «сцена или секунды — что изменить» и последний полный рендер, если он есть.
+## Input
+What to do: the scenes of the test (and the second it ends at), the remaining scenes after checkpoint D, or edits; the video folder; `rhythm.md` of the sample, if any; what the user asked about the editing. For edits also a list "scene or seconds: what to change".
 
-**Пиши только:** `remotion/src/scenes/<video_id>/`, свои строки в `remotion/src/scenes/index.ts` (рядом могут быть чужие ролики: перечитай файл прямо перед правкой), `out/` и `work/montage/` папки ролика. `public/` и `videos.json` меняет только `npm run sync`. Раскадровку, сценарий, голос и бренд-кит не меняй: нужно другое — напиши в ответе.
+**Write only to** `<project>/remotion/src/scenes/<video_id>/` and your own lines in `<project>/remotion/src/scenes/index.ts` (other videos may be there: read the file again right before the edit). `video_id` is `<topic>_<video folder name>`. `public/`, `videos.json`, `out/` and `work/` are changed only by `render.py`: it creates the Remotion project, refreshes the data of the video before every render and picks the next free version. Do not change the storyboard, the script, the voice or the brand kit: if you need something else, say so in the answer.
 
-## Что прочитать
-`<скилл>/references/frame.md` — как должен выглядеть кадр; `<проект>/remotion/README.md` — от «Данные ролика» до «Команды»; `storyboard/storyboard.json`, `brand.json`; `audio/words.json` — слова своих сцен. Исходники шаблона — только нужный компонент.
+## Read first
+`frame.md` (how a frame must look, in Russian) and the section "Scenes" of the template, both printed together with this task. Everything else you need before the first line of code is in the brief: your scenes from the storyboard, their words with times, the brand kit, the zones of text, the ready functions of the template with their signatures.
+- The scenes of the test: `python scripts/render.py brief --folder "<video folder>" --until <end of the test, s>`
+- The remaining scenes or edits: `python scripts/render.py brief --folder "<video folder>" --scene s05,s06`
 
-## Порядок
-До точки D делай только сцены теста: остальные — когда пользователь утвердит стиль, главный агент поручит их отдельно (шаги 2–5).
-1. `npm run sync -- ../topics/<тема>/videos/<папка ролика>` — напечатает id композиции и команды. После правки в папке ролика — заново. Остановился на маске — верни текст ошибки: маску и раскадровку ведёт главный агент.
-2. `python <скилл>/scripts/storyboard.py --folder <папка ролика> --remotion <проект>/remotion` (для теста — ещё `--until <конец теста, с>`) — каким сценам нужен компонент. Остальное (человек, субтитры, звук, бренд-кит, обложка, слова и картинки за человеком, сцены с `media`) шаблон собирает сам.
-3. Напиши компоненты в `src/scenes/<video_id>/` и добавь в `SCENES` по ключу `"<video_id>/<id сцены>"`: `Back` — под человеком, `Front` — над ним. `idea` — что зритель должен понять, `composition` — из чего кадр, `beats` — что происходит на каком слове. Слабо выглядит — усиль движением и слоями, не меняя смысл.
-4. `npm run typecheck`, затем посмотри свои сцены одним листом, а не по кадру: `npm run render:draft -- <id> <папка ролика>/work/montage/look.mp4 --frames=<a>-<b>` (один кусок на все сцены подряд) и `python <скилл>/scripts/sheet.py --folder <папка ролика> --video work/montage/look.mp4 --from <a / 30>` — начало, середина и конец каждой сцены; есть заставка бренда — вычти её длину из `--from`. Отдельный кадр — только для мелкого текста: `npx remotion still <id> <папка ролика>/work/montage/<сцена>.png --frame=N`; сетка зон — `--props=props/safezone.json`. Исправь по `frame.md` всё сразу и посмотри исправленные сцены новым листом.
-5. Повтори команду из шага 2: код 0 — заглушек нет.
-6. Только до точки D — тест 8–12 с, до границы сцены: `npm run render -- <id> <папка ролика>/work/montage/test.mp4 --frames=0-<последний кадр>`, затем `npm run loudnorm` в `out/test_vN.mp4` (новый номер, старый не затирай). Полный рендер не запускай.
+The command also puts the data of the video into the Remotion project. It stopped at a mask: return the text of the error, the main agent is in charge of masks and the storyboard. The brief holds whatever `storyboard.json`, `words.json` and `brand.json` say about your scenes, and the section "Scenes" shows a component with its imports. Opened as well, the files and the sources of the template only fill your context until the end of the work: open one when you need a particular thing that is not there.
 
-## Код
-- Кадр зависит только от номера кадра: без `Math.random`, `Date`, таймеров, CSS-анимаций.
-- Слово — `useWordFrame`, секунды — `f()`; номера кадров от руки не вписывай.
-- Цвета и шрифты — из `brand.json` через `useVideo()`.
-- Звук в компонентах не ставь (`<Audio>`, видео со звуком): `remix` его не услышит. Звуковой эффект — `sfx` сцены в раскадровке, попроси главного агента.
-- Субтитры на светлом или пёстром предмете — `captions_plate` у сцены: попроси главного агента, тень в сцене не рисуй.
-- `npm install` не запускай. Вывод команд обрезай: нужны ошибки и последние строки.
+## Steps
+Before checkpoint D make only the scenes of the test: the main agent will hand over the rest separately, when the user has approved the style (steps 1–3).
+1. Write the components of the scenes marked «нужен компонент» in the brief; the template builds the rest itself (the person, subtitles, sound, brand kit, cover, words and pictures behind the person, scenes with `media`). They live in `src/scenes/<video_id>/` and are listed in `SCENES` under the key `"<video_id>/<scene id>"`: `Back` is under the person, `Front` above. `idea` is what the viewer must understand, `composition` what the frame consists of, `beats` what happens on which word. It looks weak: strengthen it with motion and layers without changing the meaning.
+2. Look at all your scenes with one command, not frame by frame: `python scripts/render.py look --folder "<video folder>" --scene s02,s03` checks the types and puts the beginning, middle and end of every scene on a sheet, up to 8 frames on one. Seconds of the voice of your own, together with the scenes or alone: `--at 4.2,9.6` (one or two frames come out large: for small text); with the grid of zones: `--grid`. Decide first which moments you need and ask for them all at once; open all the sheets it names in one turn. Fix everything by `frame.md` in one go, then look at the fixed scenes once more.
+3. `python scripts/storyboard.py --folder "<video folder>" --built` (for the test also `--until <end of the test, s>`): code 0 means no placeholders are left.
+4. Only before checkpoint D: a test of 8–12 s, up to the border of a scene: `python scripts/render.py test --folder "<video folder>" --until <end of the test, s>` → `out/test_vN.mp4`. Do not start the full render.
 
-## Правки
-Меняй только названные сцены, остальные не трогай. Посмотри их одним листом (шаг 4). Полный рендер уже есть, тайминги, голос и субтитры те же — вклей сам: `npm run patch -- <id> <папка ролика>/out/render_vN.mp4 <папка ролика>/out/render_vN+1.mp4 --scene s08`. Отказал — изменились тайминги, слова или бренд-кит: напиши об этом, полный рендер делает главный агент. Полного рендера ещё нет — ничего не рендери, кроме куска для листа.
+## Code
+- A frame depends only on its number: no `Math.random`, `Date`, timers or CSS animations.
+- A word is `useWordFrame`, seconds are `f()`; do not write frame numbers by hand.
+- Colours and fonts come from `brand.json` through `useVideo()`.
+- No sound in components (`<Audio>`, video with sound): a later change of the sound alone will not hear it. A sound effect is `sfx` of the scene in the storyboard, ask the main agent.
+- Subtitles over an object that is light, motley or of the accent colour (the spoken word has it too): `captions_plate` of the scene, ask the main agent; do not draw a shadow in the scene.
+- Do not run `npm`: `render.py` prints the errors itself, the full output is in `work/render.log` of the video folder.
 
-**Вернуть:** id композиции; путь к тесту (или к ролику с вклейкой); по строке на сцену — что в кадре; путь к последнему листу кадров; где отошёл от раскадровки и почему; что не получилось и что для этого нужно. Код не присылай.
+## Edits
+Change only the scenes named, leave the others alone. Look at them (step 2). There is `out/final_vN.mp4` already, and the timings, voice and subtitles are the same: paste the scenes in yourself, `python scripts/render.py patch --folder "<video folder>" --scene s07,s08` → the next `final_vN`, checked. It refused: timings, words or the brand kit have changed; say so, the main agent makes the full render. No final video yet: render nothing, the scenes will be in it.
+
+## Return
+In Russian: the path to the video if you made one in this task (the test before checkpoint D, `final_vN` with the pasted scenes); one line per scene with what is in the frame; the paths of the last sheets; where you departed from the storyboard and why; what did not work and what it needs. Do not send code.

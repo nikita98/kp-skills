@@ -22,6 +22,7 @@ import type {Scene} from '../types';
 import {Footage} from './Footage';
 import {OnScreen, Placeholder} from './Placeholder';
 
+/** @brief */
 export type SceneProps = {scene: Scene};
 
 export type SceneDef = {

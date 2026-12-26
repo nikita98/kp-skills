@@ -2,16 +2,13 @@
 """The kp-video studio on this computer: a local page with the reels in work, ideas, the library, connections (API keys),
 project style and the guide.
 
-  python app.py --open [--tab videos|connect|...] [--key NAME] [--project DIR [--topic NAME]] [--reel DIR]
+  python app.py --open [--tab videos|connect|...] [--key <NAME>] [--project DIR [--topic NAME]] [--reel DIR]
                                        start the server (if not running) and open the app in the default browser;
                                        with a page already open it shows the section there instead of a new tab;
                                        --reel: folder of one reel, its page opens (project and topic come from the path);
-                                       --new: always a new tab; --no-browser: only start and print the address;
-                                       --url: print only the address (installers show it)
+                                       --no-browser: only start and print the address; --url: print only the address
   python app.py --serve                run the server in the foreground (--open starts it detached)
   python app.py --stop                 stop a running server
-  python app.py --status               print whether the server runs (exit 1 if not)
-  python app.py --copy                 only copy the page to ~/.kp-video/app.html
 
 The page is assets/app/index.html (one self-contained file). It is also copied to ~/.kp-video/app.html so the user
 can open it as a file; opened as a file it shows Notepad instructions for keys instead of key fields.
@@ -75,8 +72,10 @@ from shared import kp_home  # noqa: E402
 import ideas  # noqa: E402
 import keys as kp_keys  # noqa: E402
 import progress  # noqa: E402
+import start  # noqa: E402
 import studio  # noqa: E402
 import style  # noqa: E402
+import texts  # noqa: E402
 
 PAGE = Path(__file__).resolve().parent.parent / "assets" / "app" / "index.html"
 PORTS = range(21000, 31000)  # below the ports systems give to programs by themselves: the kept one is rarely taken
@@ -115,9 +114,9 @@ def copy_page() -> Path:
 
 
 def stamp() -> str:
-    """Version of the code the server runs: hash of this file, the modules it uses and the page."""
+    """Version of the code the server runs: hash of all the scripts and the page."""
     h = hashlib.sha256()
-    for f in (Path(__file__).resolve(), *(Path(m.__file__).resolve() for m in (style, studio, ideas, progress, kp_keys)), PAGE):
+    for f in (*sorted(Path(__file__).resolve().parent.glob("*.py")), PAGE):
         try:
             h.update(f.read_bytes())
         except OSError:
@@ -613,12 +612,7 @@ def key_list() -> list[dict]:
 
 
 def write_private(f: Path, data: dict) -> None:
-    f.parent.mkdir(parents=True, exist_ok=True)
-    tmp = f.with_name(f.name + ".tmp")
-    tmp.write_text(json.dumps(data), encoding="utf-8")
-    if os.name != "nt":
-        os.chmod(tmp, 0o600)
-    tmp.replace(f)
+    style.atomic_write(f, json.dumps(data).encode("utf-8"), private=True)
 
 
 def read_address() -> tuple[int | None, str]:
@@ -685,6 +679,12 @@ def open_app(a) -> int:
         proj = Path(a.project).expanduser()
         if not proj.is_dir():
             return fail(f"нет папки проекта {proj}")
+        found = start.owner(proj.resolve()) or next((p for p in (proj, *proj.resolve().parents) if (p / "topics").is_dir()), None)
+        if not found:
+            return fail(f"{proj} — не проект: сначала " + texts.command("start.py", "--project", proj))
+        proj = found
+        if a.topic and not style.valid_topic(proj, a.topic):
+            return fail(f"в проекте нет темы {a.topic}, есть: {', '.join(style.topics(proj)) or 'ни одной'}")
         pid, topic = remember(proj, a.topic)
         topic = topic if style.valid_topic(proj.resolve(), topic) else None
     file = copy_page()
@@ -698,13 +698,13 @@ def open_app(a) -> int:
     if not running:
         st = start_detached()
     if not st:
-        print(f"Сервер студии не запустился. Студия без полей для ключей — файл {file}; ключи — python keys.py --open",
+        print(f"Сервер студии не запустился. Студия без полей для ключей — файл {file}; ключи — " + texts.command("keys.py", "--open"),
               file=sys.stderr)
-        if not a.no_browser and not a.url:  # installers open the file themselves
+        if not a.no_browser and not a.url:
             webbrowser.open(file.as_uri())
         return 2
     url = page_url(st, tab, a.key, pid, topic, reel)
-    if running and not (a.new or a.url or a.no_browser):
+    if running and not (a.url or a.no_browser):
         try:
             pages = api(st, "/api/go", {"tab": tab, "key": a.key, "project": pid, "topic": topic, "reel": reel}).get("pages", 0)
         except (urllib.error.URLError, OSError, ValueError):
@@ -733,8 +733,6 @@ def main() -> int:
     g.add_argument("--open", action="store_true", help="запустить студию и открыть её в браузере")
     g.add_argument("--serve", action="store_true", help="запустить сервер студии здесь же")
     g.add_argument("--stop", action="store_true", help="остановить сервер студии")
-    g.add_argument("--status", action="store_true", help="запущена ли студия")
-    g.add_argument("--copy", action="store_true", help="только скопировать страницу в ~/.kp-video/app.html")
     ap.add_argument("--tab", choices=list(TABS), help="раздел студии")
     ap.add_argument("--key", choices=kp_keys.NAMES, help="ключ, к которому прокрутить (раздел «Подключения»)")
     ap.add_argument("--project", help="папка проекта: запомнить её и открыть в студии")
@@ -742,7 +740,6 @@ def main() -> int:
     ap.add_argument("--reel", help="папка ролика: открыть его страницу; проект и тема берутся из пути")
     ap.add_argument("--no-browser", action="store_true", help="с --open: только запустить и напечатать адрес")
     ap.add_argument("--url", action="store_true", help="с --open: напечатать только адрес студии")
-    ap.add_argument("--new", action="store_true", help="с --open: всегда открыть новую вкладку")
     a = ap.parse_args()
 
     if a.serve:
@@ -754,18 +751,6 @@ def main() -> int:
             return 0
         stop_server(st)
         print("Студия остановлена.")
-        return 0
-    if a.status:
-        st = read_state()
-        if alive(st):
-            print(f"Студия запущена: порт {st['port']}.")
-            return 0
-        print("Студия не запущена.")
-        return 1
-    if a.copy:
-        if not PAGE.is_file():
-            return fail(f"нет файла студии {PAGE}: переустановите скилл")
-        print(f"Файл студии: {copy_page()}")
         return 0
     return open_app(a)
 

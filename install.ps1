@@ -3,7 +3,7 @@
 #   irm https://raw.githubusercontent.com/nikita98/kp-skills/main/install.ps1 | iex
 # Переменные (для проверки и форков): KP_SKILLS_REPO (owner/repo), KP_SKILLS_REF (ветка), KP_SKILLS_ZIP (URL или
 # путь к zip), KP_SKILLS (имена скиллов через пробел), KP_NO_PROGRAMS=1 — только скилл, без программ,
-# KP_HOME — другая папка вместо .kp-video, KP_NO_APP=1 — не открывать студию kp-video в конце,
+# KP_HOME — другая папка вместо .kp-video,
 # KP_UI=plain — без перерисовки строки (одна строка на шаг), KP_UI=tty — перерисовка даже при перенаправлении вывода,
 # KP_ASCII=1 — полоска из # и - вместо блоков.
 # Весь вывод внешних программ пишется в %USERPROFILE%\.kp-video\install.log (перезаписывается при каждом запуске).
@@ -387,6 +387,16 @@ function Install-KpSkills {
                     Copy-Item -LiteralPath $src -Destination $dst -Recurse
                     Wlog "  $name -> $dst"
                 }
+                # помощники скилла — типы субагентов Claude Code; чужие файлы в этой папке не трогаем
+                $helpers = Join-Path $src 'assets\agents'
+                if (($found -contains 'Claude Code') -and (Test-Path -LiteralPath $helpers)) {
+                    $t = Join-Path $home_ '.claude\agents'
+                    New-Item -ItemType Directory -Path $t -Force | Out-Null
+                    foreach ($f in Get-ChildItem -LiteralPath $helpers -Filter '*.md') {
+                        Copy-Item -LiteralPath $f.FullName -Destination (Join-Path $t $f.Name) -Force
+                        Wlog "  $($f.Name) -> $t"
+                    }
+                }
             }
         } finally {
             Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
@@ -426,26 +436,7 @@ function Install-KpSkills {
             Say 'Готово, всё установлено.'
         }
         if ($found.Count -gt 0) {
-            # 5. Студия, раздел «Гайд»: дальше пользователь идёт по нему (app.py — локальная страница с полями для ключей; без Python — файлом без полей)
-            $skillDir = Join-Path $env:USERPROFILE '.agents\skills\kp-video'
-            $appFile = Join-Path $kp 'app.html'
-            if (Test-Path -LiteralPath (Join-Path $skillDir 'assets\app\index.html')) {
-                New-Item -ItemType Directory -Path $kp -Force | Out-Null
-                Copy-Item -LiteralPath (Join-Path $skillDir 'assets\app\index.html') -Destination $appFile -Force
-                $url = $null
-                $opened = $false
-                if ($env:KP_NO_APP -ne '1') {
-                    if (Py-Ok) { $url = Run 'python' @((Join-Path $skillDir 'scripts\app.py'), '--open', '--url') }
-                    if ($url) { $opened = $true } else { try { Start-Process $appFile; $opened = $true } catch {} }
-                }
-                if ($opened) {
-                    Say 'Дальше всё по шагам в студии «Контент стратег», она открылась в браузере.'
-                    if ($url) { Say "  Ссылка (Ctrl + щелчок; работает, пока студия открыта): $url" }
-                    Say '  Закрыли её? Напишите агенту: «открой студию контент стратег».'
-                } else {
-                    Say 'Дальше всё по шагам в студии «Контент стратег»: напишите агенту «открой студию контент стратег».'
-                }
-            }
+            Say 'Закройте агента (Claude, ChatGPT), откройте заново и напишите ему «Контент стратег».'
         } else {
             Say 'ИИ-агент не найден. Скилл положен в %USERPROFILE%\.agents\skills — его увидит любой агент, который вы поставите:'
             Say '  Claude Code — https://claude.com/product/claude-code (после установки запустите эту команду ещё раз)'

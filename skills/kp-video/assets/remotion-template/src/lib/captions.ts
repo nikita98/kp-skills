@@ -1,4 +1,6 @@
-// Compound numbers stay on one caption page: "1 миллиард 400 миллионов", "25 000", "двести пятьдесят тысяч", "5 %".
+// Pages of the captions: what stays together and when a page starts.
+// Compound numbers stay on one page: "1 миллиард 400 миллионов", "25 000", "двести пятьдесят тысяч", "5 %".
+// So does a name in Latin letters: "Liquid Death", "Coca Cola Zero".
 import type {Caption} from '@remotion/captions';
 
 const NBSP = '\u00a0';
@@ -30,17 +32,39 @@ export const sameNumber = (prev: string, next: string): boolean => {
   return isNumber(b) || isScale(b) || /^[%₽$€£]$/.test(b) || (isNumber(a) && UNIT.test(b));
 };
 
+const LATIN = /^[a-z][a-z0-9'’&.+-]*$/;
+const NAME_MAX = 20; // characters: a longer foreign phrase is broken as usual
+
+/** Do two neighbouring words belong to one name in Latin letters? */
+const sameName = (prev: string, next: string): boolean => !ends(prev) && LATIN.test(bare(prev)) && LATIN.test(bare(next));
+
 /**
  * createTikTokStyleCaptions starts a new page only at a token with a leading space, so the words that continue a number
- * get a non-breaking one. On the page it also keeps "400 миллионов" on one line; after "миллиард" the line may break
+ * or a name get a non-breaking one. On the page it also keeps "400 миллионов" on one line; after "миллиард" the line may break
  * (lineText).
  */
-export const glueNumbers = (captions: Caption[]): Caption[] =>
-  captions.map((cap, i) =>
-    i > 0 && cap.text.startsWith(' ') && sameNumber(captions[i - 1].text, cap.text)
-      ? {...cap, text: NBSP + cap.text.trimStart()}
-      : cap,
-  );
+export const glueWords = (captions: Caption[]): Caption[] => {
+  let name = 0; // length of the name so far
+  return captions.map((cap, i) => {
+    const prev = i > 0 && cap.text.startsWith(' ') ? captions[i - 1].text : '';
+    const long = cap.text.trim().length;
+    const goesOn = sameName(prev, cap.text) && name + 1 + long <= NAME_MAX;
+    name = goesOn ? name + 1 + long : long;
+    return goesOn || (prev && sameNumber(prev, cap.text)) ? {...cap, text: NBSP + cap.text.trimStart()} : cap;
+  });
+};
+
+const SNAP = 4;
+
+/**
+ * The frame every page starts on. A word begins a few frames before or after the cut of its scene, and the page of one
+ * scene would flash over the other: a page that starts within SNAP frames of a cut starts on the cut.
+ */
+export const startFrames = (pages: {startMs: number}[], cuts: number[], fps: number): number[] =>
+  pages.map((p) => {
+    const at = Math.round((p.startMs / 1000) * fps);
+    return cuts.find((cut) => Math.abs(cut - at) <= SNAP) ?? at;
+  });
 
 /** Text of the tokens as drawn: a long number may wrap after "тысяч", "миллионов", "миллиард". */
 export const lineText = (tokens: {text: string}[]): string[] =>

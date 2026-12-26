@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Проверка слов и картинок за человеком — поля "effects" раскадровки (references/effects.md) — до маски и рендера.
 
-  python scripts/effects.py --folder <папка ролика>
+  python effects.py --folder <папка ролика>
 
 Читает storyboard/storyboard.json и audio/words.json. Печатает каждый эффект: время и слова, на которых он стоит.
 ОШИБКА — эффект не нарисуется или выйдет не тем: имя, параметры, индексы слов, в сцене нет человека во весь кадр.
@@ -16,7 +16,10 @@ import json
 import sys
 from pathlib import Path
 
-# The same names are in remotion-template/src/effects/index.ts (test_effects.py compares them).
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from guard import reel  # noqa: E402
+
+# The same names are in remotion-template/src/effects/index.ts.
 PARAMS = {
     "text-behind": {"text", "kicker", "overlap", "width", "dim", "color"},
     "picture": {"asset", "images", "mode", "opacity", "trim"},
@@ -114,7 +117,7 @@ def main() -> int:
         if hasattr(s, "reconfigure"):
             s.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--folder", type=Path, required=True, help="папка ролика")
+    ap.add_argument("--folder", type=reel, required=True, help="папка ролика")
     a = ap.parse_args()
     try:
         errors, advice, report = check(*load(a.folder))

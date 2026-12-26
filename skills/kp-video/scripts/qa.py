@@ -1,11 +1,11 @@
 """Checks of a rendered vertical video for kp-video: file parameters, loudness, silence and black frames,
-avatar clip durations, contact sheet and safe-zone frames. Writes qa/report.json and qa/report.md.
+avatar clip durations, contact sheet and safe-zone frames. Writes qa/report.json.
 
 The agent must still open contact_sheet.png and safe_zone.png and look at them: this script measures,
 it does not judge design, lip sync or spelling.
 
 Example:
-  python qa.py --video out/final_v1.mp4 --out qa [--segments avatar/segments.json] [--fps 30]
+  python qa.py --video out/final_v1.mp4 --out qa [--segments avatar/segments.json]
 """
 from __future__ import annotations
 
@@ -21,6 +21,7 @@ from pathlib import Path
 # Safe zone for text, shared by Reels, Shorts and TikTok on 1080x1920 (references/frame.md). Pictures fill the frame.
 SAFE = {"left": 70, "right": 180, "top": 250, "bottom": 670}
 TARGET_I, TARGET_TP = -14.0, -1.0
+FPS = 30
 EMPTY_DETAIL, EMPTY_S = 0.05, 3.0  # less than 5% of the bottom has any detail, for 3 s and longer
 
 
@@ -129,7 +130,6 @@ def main() -> None:
     ap.add_argument("--video", required=True, type=Path)
     ap.add_argument("--out", required=True, type=Path)
     ap.add_argument("--segments", type=Path, help="avatar/segments.json — сверка длительности клипов аватара")
-    ap.add_argument("--fps", type=float, default=30.0)
     a = ap.parse_args()
     a.out.mkdir(parents=True, exist_ok=True)
     checks = []
@@ -146,7 +146,7 @@ def main() -> None:
     add("duration", 5 <= dur <= 180, round(dur, 2), "Reels, Shorts, TikTok: от 5 с до 3 мин")
     add("length", dur <= 90, round(dur, 2), "дольше 90 с: так просил пользователь — оставь, иначе сократи")
     add("resolution", (v.get("width"), v.get("height")) == (1080, 1920), f"{v.get('width')}x{v.get('height')}", "рендер 1080x1920")
-    add("fps", abs(fps - a.fps) < 0.01, round(fps, 3), f"рендер {a.fps:g} fps")
+    add("fps", abs(fps - FPS) < 0.01, round(fps, 3), f"рендер {FPS} fps")
     add("video_codec", v.get("codec_name") == "h264" and v.get("pix_fmt") == "yuv420p",
         f"{v.get('codec_name')} {v.get('pix_fmt')}", "H.264, yuv420p")
     add("audio_codec", au.get("codec_name") == "aac", au.get("codec_name"), "AAC")
@@ -169,7 +169,7 @@ def main() -> None:
         "низ кадра пустой: предмет, фото или человека — крупнее, до края кадра (frame.md, «Две зоны»); так задумано — оставь")
 
     if a.segments and a.segments.exists():
-        frame = 1 / a.fps
+        frame = 1 / FPS
         for s in json.loads(a.segments.read_text(encoding="utf-8-sig")):
             if s.get("service") == "self":  # own recording: one take, segments are parts of it (selfrec.py)
                 continue
@@ -185,18 +185,7 @@ def main() -> None:
         add("contact_sheet", False, "не создан", err[:200])
     safe_zone_sheet(a.video, a.out / "safe_zone.png", dur, int(v.get("width") or 1080), int(v.get("height") or 1920))
 
-    report = {"video": str(a.video), "checks": checks,
-              "images": ["contact_sheet.png", "safe_zone.png"],
-              "manual": ["посмотреть contact_sheet.png: переходы, повторяющиеся сцены, читаемость",
-                         "посмотреть safe_zone.png: текст и глаза не в красных зонах, предметы и фото занимают весь кадр",
-                         "орфография текста на экране", "губы аватара на кадрах клипов", "звук на слух — пользователь"]}
-    (a.out / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
-    mark = {True: "OK", False: "ПРОБЛЕМА", None: "—"}
-    lines = [f"# Проверка {a.video.name}", "", "| Проверка | Итог | Значение | Что сделать |", "|---|---|---|---|"]
-    lines += [f"| {c['check']} | {mark[c['ok']]} | {c['value']} | {'' if c['ok'] else c['fix']} |" for c in checks]
-    lines += ["", "Посмотреть глазами: " + "; ".join(report["manual"]) + "."]
-    (a.out / "report.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
-    print("\n".join(lines))
+    (a.out / "report.json").write_text(json.dumps({"video": str(a.video), "checks": checks}, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
 if __name__ == "__main__":

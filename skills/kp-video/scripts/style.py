@@ -5,7 +5,7 @@
   save(project, topic, rev, style)   validate and write the user's choice
 
 Files (all under <project>/, the renderer and shares.py read them):
-  user/brand.json   palette, fonts, font_files, accent_approved, approved (date of the last choice), own (own colours
+  user/brand.json   palette, fonts, font_files, approved (date of the last choice), own (own colours
                     and fonts while another set is in use); the rest (kit, logo, ids) belongs to the agent and is kept as it is
   user/user.md      lines "- Label: value" (tone, retention, who is on screen)
   topics/<topic>/topic.md   the same kind of lines; overrides user.md
@@ -83,11 +83,14 @@ def read_brand(project: Path) -> dict | None:
     return d if isinstance(d, dict) else None
 
 
-def atomic_write(p: Path, data: bytes) -> None:
+def atomic_write(p: Path, data: bytes, private: bool = False) -> None:
+    """The file is whole at any moment. private: only this user of the computer can read it."""
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_name(f"{p.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     try:
         tmp.write_bytes(data)
+        if private and os.name != "nt":
+            os.chmod(tmp, 0o600)
         for left in range(24, -1, -1):  # Windows refuses to replace a file while somebody reads it
             try:
                 tmp.replace(p)
@@ -314,7 +317,7 @@ def read_project(project: Path, topic: str | None) -> dict:
         "palette": dict(pal),
         "fonts_id": (same[0] if sub(brand, "font_files") else same[-1]) if bf and same else "oswald",
         "fonts": dict(fonts),
-        "who": "self" if who and "своя" in who.lower() else "avatar",
+        "who": "self" if who and re.search(r"жив|своя", who.lower()) else "avatar",
         "retention": bool(ret and ret.lower().startswith("да")),
         "tone": "вы" if tone and re.search(r"(?<![а-яё])вы(?![а-яё])", tone.lower()) else "ты",
     }
@@ -366,10 +369,10 @@ def save(project: Path, topic: str | None, rev, raw) -> dict:
         tdoc = Doc(project / "topics" / topic / "topic.md", f"# Тема: {topic}\n") if topic else None
 
         remember_own(brand, palettes, pairs, s)
-        brand["palette"], brand["accent_approved"], brand["fonts"] = s["palette"], True, s["fonts"]
+        brand["palette"], brand["fonts"] = s["palette"], s["fonts"]
         brand["approved"] = today
 
-        lines = [(L_WHO, "аватар" if s["who"] == "avatar" else "своя запись"), (L_TONE, f"на «{s['tone']}»"),
+        lines = [(L_WHO, "аватар" if s["who"] == "avatar" else "живая запись"), (L_TONE, f"на «{s['tone']}»"),
                  (L_RETENTION, "да" if s["retention"] else "нет")]
         for label, value in lines:
             (tdoc if tdoc and tdoc.has(label) else user).set(label, value)

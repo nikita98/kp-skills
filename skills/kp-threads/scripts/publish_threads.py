@@ -14,7 +14,7 @@ scheduled or has an unknown fate, in this batch or another one of the topic, is 
 Keys: ~/.kp-video/keys.env, never printed. Clients: buffer_api.py and smmbox_api.py of kp-video.
 
 Exit codes: 0 ok; 1 error; 2 something is not connected; 3 a post does not fit; 5 some posts failed or gave no
-answer; 6 changed since the preview. KP_PUBLISH_BASE=<url> sends every API request to a test server.
+answer; 6 changed since the preview.
 Python 3.10+, stdlib only.
 """
 from __future__ import annotations
@@ -30,8 +30,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import kpvideo  # noqa: F401  puts kp-video/scripts on sys.path
+import texts  # noqa: E402
 from buffer_api import BufferClient, BufferError, BufferUnknown  # noqa: E402
 from shared import load_keys  # noqa: E402
+from style import atomic_write  # noqa: E402
 from smmbox_api import SmmboxClient, SmmboxError, SmmboxUnknown  # noqa: E402
 
 KINDS = ("жалоба", "мнение", "случай", "фото", "вопрос", "шутка", "совет")
@@ -60,6 +62,10 @@ def hide(text: str) -> str:
     return text
 
 
+def instruction(name: str, section: str) -> str:
+    return texts.command(Path(__file__).resolve().with_name("read.py"), name, section)
+
+
 # ---------- the batch ----------
 def read_json(path: Path, default=None):
     try:
@@ -73,15 +79,13 @@ def read_json(path: Path, default=None):
 
 
 def write_json(path: Path, data) -> None:
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
+    atomic_write(path, (json.dumps(data, ensure_ascii=False, indent=1) + "\n").encode("utf-8"))
 
 
 def latest(folder: Path) -> Path:
     found = [(int(m.group(1)), f) for f in folder.glob("posts_v*.json") if (m := re.fullmatch(r"posts_v(\d+)", f.stem))]
     if not found:
-        raise Fail(f"в {folder} нет posts_vN.json (формат — references/posts.md)")
+        raise Fail(f"в {folder} нет posts_vN.json. Папка пачки — topics/<тема>/threads/<дата>_<slug>; формат — {instruction('posts', 'Файл')}")
     return max(found)[1]
 
 
@@ -320,12 +324,21 @@ class Smmbox:
 
 
 def service(name: str | None):
-    name = name or ("smmbox" if key("SMMBOX_API_KEY") else "buffer")
+    """The service named in the batch; with both keys - the one where Threads is connected."""
+    if not name:
+        have = [n for n in ("smmbox", "buffer") if key(SERVICES[n][1])]
+        for n in have if len(have) > 1 else []:
+            try:
+                if (svc := service(n)).accounts():
+                    return svc
+            except (BufferError, SmmboxError):
+                pass
+        name = have[0] if have else "buffer"
     if name not in SERVICES:
         raise Fail(f"service: допустимы {', '.join(SERVICES)}")
     title, key_name, _ = SERVICES[name]
     if not key(key_name):
-        raise Fail(f"{title}: нет {key_name} — подключите (references/publish.md, «Подключено ли»)", 2)
+        raise Fail(f"{title}: нет {key_name} — подключите: {instruction('publish', 'Подключено ли')}", 2)
     return Buffer() if name == "buffer" else Smmbox()
 
 
@@ -416,7 +429,8 @@ def cmd_post(a) -> int:
         old = earlier(p, sha, folder, account["id"])
         if old and not a.again:
             print(f"\n{p['id']}: пропуск — уже {old['status']} ({old['batch']}) {old.get('url', '')}".rstrip()
-                  + (", в другой редакции: вышедший пост правят в Threads" if old["edited"] else ""))
+                  + ("" if not old["edited"] else ", в другой редакции: вышедший пост правят в Threads" if old["status"] != "scheduled"
+                     else f", в другой редакции: отмени пост в {title} ({url}) и отправь новый с --again"))
             continue
         print(f"\n{p['id']} · выйдет: {when(at)}" + (f" · тема «{p['topic']}»" if p.get("topic") else ""))
         if not a.go:  # shown and approved already
@@ -430,9 +444,11 @@ def cmd_post(a) -> int:
     if now_count > 1:
         print(f"\nзаметка: {now_count} поста(ов) выйдут одновременно — времени выхода (at) у них нет")
     preview = folder / "preview.json"
+    same = texts.command(Path(__file__).resolve(), "post", "--folder", folder, *(["--posts", a.posts] if a.posts else []),
+                         *(["--again"] if a.again else []))
     if not a.go:
-        write_json(preview, seen)
-        print("\n" + (f"Готово к публикации: {len(ready)}. Покажите это пользователю; отправлять после его «да»: та же команда с --go"
+        write_json(preview, {**read_json(preview, {}), **seen})  # what was shown before stays shown
+        print("\n" + (f"Готово к публикации: {len(ready)}. Покажите это пользователю; отправлять после его «да»:\n  {same} --go"
                       if ready else "Публиковать нечего."))
         return 3 if bad else 0
     if bad:
@@ -441,7 +457,7 @@ def cmd_post(a) -> int:
     changed = [i for i, d in seen.items() if approved.get(i) != d]
     if changed:
         raise Fail(f"{', '.join(changed)}: пользователь видел другое (текст, время или аккаунт) или предпросмотра не было. "
-                   "Ничего не отправлено: запустите без --go и покажите заново", 6)
+                   f"Ничего не отправлено. Покажите заново: {same}", 6)
     log = read_json(folder / "log.json", [])
     failed = 0
     for p, at, sha in ready:
@@ -461,7 +477,7 @@ def cmd_post(a) -> int:
         write_json(folder / "log.json", log)
         print(f"{p['id']}: " + {"failed": "НЕ ОТПРАВЛЕН — ", "unknown": f"НЕИЗВЕСТНО, проверьте в сервисе ({url}) — "}
               .get(entry["status"], f"{entry['status']} ") + str(entry.get("error") or entry.get("url") or entry.get("id")))
-    print("Выход и ссылки — publish_threads.py check")
+    print("Выход и ссылки — " + texts.command(Path(__file__).resolve(), "check", "--folder", folder))
     return 5 if failed else 0
 
 
@@ -506,7 +522,7 @@ def main() -> int:
             p.add_argument("--go", action="store_true", help="отправить (только после «да» пользователя)")
             p.add_argument("--again", action="store_true", help="отправить повторно то, что уже есть в журнале")
     a = ap.parse_args()
-    load_keys()
+    load_keys(getattr(a, "folder", "."))
     try:
         return {"show": cmd_show, "status": cmd_status, "post": cmd_post, "check": cmd_check}[a.cmd](a)
     except (Fail, BufferError, SmmboxError) as e:

@@ -28,6 +28,7 @@ export const FootageSoundOnly: React.FC<SceneProps> = ({scene}) => {
   return <Audio src={file(rel)} trimBefore={f(m.trim ?? 0)} volume={relGain(data, rel, m.volume_db)} />;
 };
 
+/** @brief scene.media over the whole frame with on_screen as plates: what the template draws without a component */
 export const Footage: React.FC<SceneProps> = ({scene}) => {
   const {data, fonts, c, f, file} = useVideo();
   const frame = useCurrentFrame(); // from scene start

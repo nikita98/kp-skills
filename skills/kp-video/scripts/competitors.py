@@ -2,11 +2,11 @@
 """Competitor research for short vertical video (Instagram Reels, TikTok, YouTube Shorts).
 
 Data: the course search server (Instagram, TikTok, YouTube), header x-api-key, usually 1 credit per request.
-Key: KP_SEARCH_KEY, kpc_... given out in the course (environment, --env file, .env of the current folder or ~/.kp-video/keys.env).
+Key: KP_SEARCH_KEY, kpc_... given out in the course (environment, .env of the project or ~/.kp-video/keys.env).
 Keys are never printed or written. Every run that spent credits says so: "credits: spent N, left M" in stderr and
 credits_spent, credits_left in the JSON. Tell the user (references/rules.md, "Ключи").
 
-Cache: answers are kept in ~/.kp-video/cache/search/ for --cache-hours (default 72, 0 = off): the same
+Cache: answers are kept in ~/.kp-video/cache/search/ for 72 hours: the same
 request again costs no credit. --refresh (before the subcommand) asks again. The balance (credits) is never cached.
 
 Subcommands (all print JSON to stdout, or to --out):
@@ -14,6 +14,8 @@ Subcommands (all print JSON to stdout, or to --out):
   search-accounts              find accounts by keyword          (1 request per call)
   search-videos                find videos by keyword, with views (1 request per call)
   similar                      snowball: accounts close to the given ones, Instagram and TikTok (1 request per handle)
+  candidates                   all saved searches of a snapshot as one short table, a line per author (free)
+  pick                         the authors worth showing -> competitors.md with links (free)
   account-videos               videos of given accounts + median + outliers
   table                        render research.md table from account-videos JSON
   download                     best videos to refs/ (Instagram 0-1 credit per reel, TikTok and YouTube free)
@@ -22,13 +24,15 @@ Examples (Windows: python, macOS: python3):
   python competitors.py credits
   python competitors.py search-accounts --platform tiktok --query "нейросети для контента"
   python competitors.py search-videos --platform instagram --query "нейросети рилс"
+  python competitors.py candidates --dir research/2026-12-25 [--new]
+  python competitors.py pick --dir research/2026-12-25 --add "12 | сюжеты | создаёт свой бренд корма" --add "30 | стиль | …"
   python competitors.py account-videos --platform instagram --handle oireels --handle some.other --out accounts.json
   python competitors.py table --in accounts.json [--in accounts_tiktok.json] --only-outliers --out table.md
 
 Outlier = video with views >= median views of the account's fetched videos x --factor (default 2).
 
-Downloading, no sign-in anywhere. Run from the topic folder:
-  python competitors.py download --url URL [--url URL ...]     -> refs/<platform>_<id>/video.mp4
+Downloading, no sign-in anywhere:
+  python competitors.py download --folder <topic> --url URL [--url URL ...]     -> refs/<platform>_<id>/video.mp4
 Instagram: the direct file link that comes with search-videos / account-videos (saved to video_links.json next to
 --out); it lives about a day, later every reel costs 1 credit. TikTok and YouTube: yt-dlp of the shared environment,
 free. "IP address is blocked" (TikTok from RU) -> the user needs a VPN.
@@ -58,16 +62,17 @@ UA = "kp-video-competitors/1.0"
 
 # ---------------------------------------------------------------- env / http
 
-def load_env(path):
+def load_env(folder):
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from shared import load_keys
-    load_keys(extra=path)
+    load_keys(folder)
 
 
 def need(name):
     v = os.environ.get(name)
     if not v:
-        sys.exit("Missing %s: connect it in the app (python app.py --open --key %s)." % (name, name))
+        import texts
+        sys.exit("ОШИБКА: нет ключа %s, подключить: %s" % (name, texts.command("app.py", "--open", "--key", name)))
     return v
 
 
@@ -88,7 +93,7 @@ def http_get(url, headers, timeout=90):
         sys.exit("Network error for %s: %s" % (urllib.parse.urlparse(url).path, getattr(e, "reason", None) or e))
 
 
-CACHE_HOURS = 72.0  # --cache-hours
+CACHE_HOURS = 72.0  # a cached answer this fresh is used again
 REFRESH = False  # --refresh
 CACHE_HITS = 0
 SPENT = []  # credits_charged of every paid answer of this run (append is safe from threads)
@@ -120,7 +125,7 @@ def sc(path, fresh=False, **params):
     if not base:
         sys.exit("%s is not a course key: it is given out in the course and starts with kpc_." % SEARCH_KEY)
     url = base + path + ("?" + urllib.parse.urlencode(params) if params else "")
-    use_cache = CACHE_HOURS > 0 and "credit-balance" not in path
+    use_cache = "credit-balance" not in path
     # the key travels in a header, never in the URL, so the cache file name carries no secret
     cfile = os.path.join(cache_dir(), hashlib.sha256(url.encode("utf-8")).hexdigest()[:32] + ".json")
     if use_cache and not REFRESH and not fresh and os.path.isfile(cfile) and \
@@ -178,7 +183,7 @@ def emit(data, out):
         # snapshot time: views change, the research index tells how fresh the data is
         data = {"fetched_at": dt.datetime.now().astimezone().isoformat(timespec="minutes"), **data}
         if CACHE_HITS:
-            # answers taken from the cache are up to --cache-hours old and cost no credit
+            # answers taken from the cache are up to CACHE_HOURS old and cost no credit
             data = {"from_cache": CACHE_HITS, **data}
         data = {**spent_now(), **data}
     text = json.dumps(data, ensure_ascii=False, indent=2)
@@ -188,7 +193,8 @@ def emit(data, out):
             os.makedirs(d, exist_ok=True)
         with open(out, "w", encoding="utf-8") as f:
             f.write(text + "\n")
-        print("saved: " + out, file=sys.stderr)
+        n = [(k, len(data[k])) for k in ("accounts", "videos") if isinstance(data, dict) and isinstance(data.get(k), list)]
+        print("saved: " + out + "".join(" - %d %s" % (c, k) for k, c in n), file=sys.stderr)
     else:
         sys.stdout.buffer.write((text + "\n").encode("utf-8"))
 
@@ -241,7 +247,7 @@ def search_accounts(a):
             out.append({"platform": "youtube", "handle": h, "name": ch.get("channelName"),
                         "channel_id": ch.get("id"), "followers": ch.get("subscriberCountInt"),
                         "url": "https://www.youtube.com/channel/%s" % ch.get("id")})
-    emit({"query": a.query, "platform": a.platform, "accounts": out[: a.limit]}, a.out)
+    emit({"query": a.query, "platform": a.platform, "accounts": out[:20]}, a.out)
 
 
 # ---------------------------------------------------------------- similar (snowball)
@@ -278,7 +284,7 @@ def similar(a):
                 found.setdefault(acc["handle"].lower(), {**acc, "near": []})["near"].append(seed)
     accounts = sorted(found.values(), key=lambda x: (-len(x["near"]), -(x["followers"] or 0)))
     emit({"platform": a.platform, "seeds": seeds, "no_data": empty, "errors": errors,
-          "accounts": accounts[: a.limit]}, a.out)
+          "accounts": accounts[:40]}, a.out)
     if errors and len(errors) == len(seeds):
         sys.exit("similar: no seed account answered, see errors")
 
@@ -298,7 +304,7 @@ def search_videos(a):
                          "likes": r.get("like_count"), "duration_s": r.get("video_duration"),
                          "title": (r.get("caption") or "")[:200]})
     elif a.platform == "tiktok":
-        d = sc("/v1/tiktok/search/keyword", query=a.query, sort_by=a.sort, trim="true")
+        d = sc("/v1/tiktok/search/keyword", query=a.query, sort_by="most-liked", trim="true")
         for v in d.get("search_item_list") or []:
             au = v.get("author") or {}
             st = v.get("statistics") or {}
@@ -316,9 +322,8 @@ def search_videos(a):
         for s_ in d.get("shorts") or []:
             vids.append({"platform": "youtube", "account": None, "url": s_.get("url"), "date": None,
                          "views": s_.get("viewCountInt"), "title": (s_.get("title") or "")[:200]})
-        if a.sort_yt == "viewCount":
-            vids.sort(key=lambda v: v["views"] or 0, reverse=True)
-    emit({"query": a.query, "platform": a.platform, "videos": vids[: a.limit]}, a.out)
+        vids.sort(key=lambda v: v["views"] or 0, reverse=True)
+    emit({"query": a.query, "platform": a.platform, "videos": vids[:30]}, a.out)
 
 
 # ---------------------------------------------------------------- account-videos
@@ -401,7 +406,7 @@ def account_videos(a):
                          "videos": sorted(vids, key=lambda v: -(v.get("views") or 0))})
     if not accounts:
         sys.exit("No account answered: " + "; ".join("%s - %s" % (e["handle"], e["error"]) for e in errors))
-    emit({"fetched_at": dt.date.today().isoformat(), "accounts": accounts, **({"errors": errors} if errors else {})}, a.out)
+    emit({"accounts": accounts, **({"errors": errors} if errors else {})}, a.out)
 
 
 # ---------------------------------------------------------------- download
@@ -514,8 +519,13 @@ def video_size(path):
 
 
 def download(a):
-    links = {}
-    for path in sorted(glob.glob(os.path.join("research", "*", "video_links.json"))) + (a.links or []):
+    here = os.path.abspath(a.folder)
+    while os.path.basename(os.path.dirname(here)) != "topics":
+        if os.path.dirname(here) == here:
+            sys.exit("Папка темы не найдена: %s. Нужна --folder <проект>/topics/<тема> или папка внутри неё" % os.path.abspath(a.folder))
+        here = os.path.dirname(here)
+    refs, links = os.path.join(here, "refs"), {}
+    for path in sorted(glob.glob(os.path.join(glob.escape(here), "research", "*", "video_links.json"))):
         with open(path, encoding="utf-8") as f:
             links.update(json.load(f))
     res = []
@@ -529,12 +539,11 @@ def download(a):
         if not vid:
             item["error"] = "not a link to an Instagram reel, TikTok video or YouTube video"
             continue
-        folder = os.path.join(a.refs, "%s_%s" % (platform, vid))
+        folder = os.path.join(refs, "%s_%s" % (platform, vid))
         dest = os.path.join(folder, "video.mp4")
-        here = os.path.abspath(".")
         other = [] if os.path.isfile(dest) else [
-            p for p in glob.glob(os.path.join("..", "*", a.refs, "%s_%s" % (platform, vid), "video.mp4"))
-            if os.path.abspath(os.path.join(os.path.dirname(p), "..", "..")) != here]
+            p for p in glob.glob(os.path.join(glob.escape(os.path.dirname(here)), "*", "refs", "%s_%s" % (platform, vid), "video.mp4"))
+            if not p.startswith(here + os.sep)]
         if os.path.isfile(dest):
             item["note"] = "already downloaded"
         elif other:
@@ -560,6 +569,173 @@ def download(a):
         sys.exit(2)
 
 
+# ---------------------------------------------------------------- candidates, pick
+
+TITLE = 60  # characters of a title in the table
+SHOW_YT = 10  # YouTube search gives no author: only the most viewed Shorts of every query are shown
+PROFILE = {"instagram": "https://www.instagram.com/%s/", "tiktok": "https://www.tiktok.com/@%s", "youtube": "https://www.youtube.com/@%s"}
+PLATFORM = {"instagram": "Instagram", "tiktok": "TikTok", "youtube": "YouTube"}
+
+
+def one_line(text, limit):
+    """Title or bio in one short line: hashtags and links are dropped, unless there is nothing else."""
+    text = " ".join(str(text or "").replace("|", "/").split())
+    clean = " ".join(re.sub(r"(?:#|https?://)\S+", " ", text).split())
+    text = clean if re.search(r"\w", clean) else text
+    return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
+
+
+def write_text(path, text):
+    from pathlib import Path
+    from style import atomic_write
+    atomic_write(Path(path), text.encode("utf-8"))
+
+
+def candidates_file(folder):
+    return os.path.join(folder, "candidates.json")
+
+
+def load_candidates(folder):
+    if not os.path.isfile(candidates_file(folder)):
+        return []
+    with open(candidates_file(folder), encoding="utf-8-sig") as f:
+        return json.load(f)["authors"]
+
+
+def save_candidates(folder, authors):
+    write_text(candidates_file(folder), json.dumps({"authors": authors}, ensure_ascii=False, indent=1) + "\n")
+
+
+def file_order(path):
+    m = re.search(r"_(\d+)\.json$", path)
+    return (int(m.group(1)) if m else 0, path)
+
+
+def collect(folder):
+    """(authors by (platform, handle), Shorts without an author by query) from search_*.json and similar_*.json."""
+    files = sorted(glob.glob(os.path.join(glob.escape(folder), "search_*.json")), key=file_order) + \
+        sorted(glob.glob(os.path.join(glob.escape(folder), "similar_*.json")), key=file_order)
+    if not files:
+        sys.exit("candidates: no search_*.json or similar_*.json in %s" % folder)
+    authors, shorts, seen = {}, [], set()
+    for path in files:
+        with open(path, encoding="utf-8-sig") as f:
+            d = json.load(f)
+        nameless = []
+        for x in (d.get("accounts") or []) + (d.get("videos") or []):
+            platform, is_video = x.get("platform") or d.get("platform"), "views" in x
+            handle = x.get("account") if is_video else x.get("handle") or x.get("channel_id")
+            if is_video and x.get("url") in seen:
+                continue
+            if is_video:
+                seen.add(x.get("url"))
+            if not handle:
+                nameless += [x] if is_video else []
+                continue
+            a = authors.setdefault((platform, handle.lower()), {
+                "platform": platform, "handle": handle, "followers": None, "found": 0, "best": None, "about": "", "near": []})
+            a["followers"] = a["followers"] or x.get("followers")
+            if not is_video:
+                a["profile"] = x.get("url")
+                a["about"] = a["about"] or one_line(" / ".join(t for t in (x.get("name"), x.get("bio")) if t), 200)
+                a["near"] += [h for h in x.get("near") or [] if h not in a["near"]]
+                continue
+            a["found"] += 1
+            if not a["best"] or (x.get("views") or 0) > (a["best"]["views"] or 0):
+                a["best"] = {k: x.get(k) for k in ("url", "views", "date", "title")}
+        if nameless:
+            nameless.sort(key=lambda v: -(v.get("views") or 0))
+            shorts.append((d.get("query"), os.path.basename(path), nameless))
+    for a in authors.values():
+        a["profile"] = a.get("profile") or PROFILE[a["platform"]] % a["handle"]
+    return authors, shorts
+
+
+def candidates(a):
+    """One line per author and nobody is dropped by views: the good ones in a niche are often small.
+    Numbers are kept in candidates.json, so a later search only adds new ones."""
+    authors, shorts = collect(a.dir)
+    old = {(c["platform"], c["handle"].lower()): c for c in load_candidates(a.dir)}
+    last = max((c["n"] for c in old.values()), default=0)
+    fresh = sorted((k for k in authors if k not in old),
+                   key=lambda k: (k[0], -authors[k]["found"], -((authors[k]["best"] or {}).get("views") or 0), -(authors[k]["followers"] or 0)))
+    new = {k: last + i for i, k in enumerate(fresh, 1)}
+    # role and why are written by pick; authors added there by hand are in no search file and stay
+    out = [{**c, **authors.get(k, {})} for k, c in old.items()] + [{"n": new[k], **authors[k]} for k in fresh]
+    save_candidates(a.dir, out)
+    show = [c for c in out if not a.new or (c["platform"], c["handle"].lower()) in new]
+    print("Авторов: %d%s. Строка: № | автор | подписчики | роликов найдено | просмотры лучшего | дата | о чём"
+          % (len(out), ", новых %d" % len(new) if old else ""))
+    for platform in sorted({c["platform"] for c in show}):
+        print("## " + PLATFORM[platform])
+        for c in (c for c in show if c["platform"] == platform):
+            b = c["best"] or {}
+            about = one_line(b.get("title"), TITLE) or one_line(c["about"], TITLE)
+            near = " | похож на: " + ", ".join(c["near"]) if c["near"] else ""
+            print("%d|%s|%s|%s|%s|%s|%s%s" % (c["n"], c["handle"], c["followers"] or "-", c["found"] or "-",
+                                              b.get("views") if b.get("views") is not None else "-", b.get("date") or "-", about, near))
+    if shorts and not a.new:
+        print("## YouTube Shorts: автора поиск не отдаёт. Строка: id | просмотры | название")
+        for query, name, vids in shorts:
+            hidden = len(vids) - SHOW_YT
+            print("# %s%s" % (query, " (ещё %d — в %s)" % (hidden, name) if hidden > 0 else ""))
+            for v in vids[:SHOW_YT]:
+                m = re.search(r"(?:shorts/|v=)([\w-]{11})", v.get("url") or "")
+                print("%s|%s|%s" % (m.group(1) if m else v.get("url"), v.get("views") or "-", one_line(v.get("title"), TITLE)))
+
+
+def pick(a):
+    """competitors.md: links and numbers come from the saved searches, role and reason from the agent."""
+    authors = load_candidates(a.dir)
+    if not authors:
+        sys.exit("pick: run candidates --dir %s first" % a.dir)
+    order = max((c.get("picked") or 0 for c in authors), default=0)
+
+    def find(ref):
+        """12, @handle or youtube:@handle"""
+        platform, _, handle = ref.rpartition(":")
+        hits = [c for c in authors if str(c["n"]) == ref or
+                (c["handle"].lower() == clean_handle(handle).lower() and platform in ("", c["platform"]))]
+        if len(hits) > 1:
+            sys.exit("pick: %s is on several platforms, use the number: %s" % (ref, ", ".join("%d %s" % (c["n"], c["platform"]) for c in hits)))
+        return hits[0] if hits else None
+
+    for text in a.add or []:
+        parts = [t.strip() for t in text.split("|", 2)]
+        if len(parts) != 3 or not all(parts):
+            sys.exit('pick: --add "<number or @handle> | <role> | <why>", got: %s' % text)
+        c = find(parts[0])
+        if not c:
+            platform, _, handle = parts[0].rpartition(":")
+            if platform not in PROFILE:
+                sys.exit("pick: no author %s; not from the search - add as youtube:@handle" % parts[0])
+            handle = clean_handle(handle)
+            c = {"n": max(x["n"] for x in authors) + 1, "platform": platform, "handle": handle, "followers": None, "found": 0,
+                 "best": None, "about": "", "near": [], "profile": PROFILE[platform] % handle}
+            authors.append(c)
+        if not c.get("picked"):
+            order += 1
+            c["picked"] = order
+        c["role"], c["why"] = parts[1].replace("|", "/"), parts[2].replace("|", "/")
+    for ref in a.drop or []:
+        c = find(ref.strip())
+        if not c or not c.pop("picked", None):
+            sys.exit("pick: %s is not in the list" % ref)
+    save_candidates(a.dir, authors)
+    rows = ["| № | Аккаунт | Площадка | Подписчики | Лучший ролик из поиска | Роль | Почему в списке |", "|---|---|---|---|---|---|---|"]
+    for i, c in enumerate(sorted((c for c in authors if c.get("picked")), key=lambda c: c["picked"]), 1):
+        b = c["best"]
+        best = "[%s%s](%s)" % (fmt(b["views"]), ", " + b["date"] if b.get("date") else "", b["url"]) if b else "нет данных"
+        rows.append("| %d | [@%s](%s) | %s | %s | %s | %s | %s |" % (
+            i, c["handle"], c["profile"], PLATFORM[c["platform"]], fmt(c["followers"]), best, c["role"], c["why"]))
+    path = os.path.join(a.dir, "competitors.md")
+    text = "\n".join(rows) + "\n"
+    write_text(path, "# Кандидаты в конкуренты\n\nСписок собирает скрипт, руками не править. "
+                     "Просмотры — одного ролика из поиска, не медиана.\n\n" + text)
+    print(text, end="")
+    print("saved: " + path, file=sys.stderr)
+
+
 # ---------------------------------------------------------------- table
 
 def fmt(n):
@@ -571,15 +747,15 @@ def table(a):
     for path in a.input:
         with open(path, encoding="utf-8-sig") as f:
             accounts += json.load(f)["accounts"]
-    rows = ["| Аккаунт | Ссылка | Дата | Просмотры | Медиана аккаунта | Кратность |",
-            "|---|---|---|---|---|---|"]
+    rows = ["| Аккаунт | Название | Ссылка | Дата | Просмотры | Медиана аккаунта | Кратность |",
+            "|---|---|---|---|---|---|---|"]
     for acc in accounts:
         for v in acc["videos"]:
             if a.only_outliers and not v.get("outlier"):
                 continue
             ratio = "x%.1f" % v["ratio"] if v.get("ratio") else "нет данных"
-            rows.append("| %s (%s) | %s | %s | %s | %s | %s |" % (
-                acc["handle"], acc["platform"], v.get("url") or "",
+            rows.append("| %s (%s) | %s | %s | %s | %s | %s | %s |" % (
+                acc["handle"], acc["platform"], one_line(v.get("title"), 80) or "нет данных", v.get("url") or "",
                 v.get("date") or "нет данных",
                 fmt(v.get("views")), fmt(acc.get("median_views")), ratio))
     text = "\n".join(rows) + "\n"
@@ -603,9 +779,6 @@ def credits(a):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0],
                                  epilog="Details and examples: the module docstring (head of this file).")
-    ap.add_argument("--env", help="path to a .env file with KP_SEARCH_KEY")
-    ap.add_argument("--cache-hours", type=float, default=72,
-                    help="reuse a cached answer this fresh (0 = no cache); default 72")
     ap.add_argument("--refresh", action="store_true", help="ask the search again, overwrite the cached answer")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
@@ -620,27 +793,32 @@ def main():
     p = sub.add_parser("search-accounts", help="find accounts by keyword")
     p.add_argument("--platform", required=True, choices=plat)
     p.add_argument("--query", required=True)
-    p.add_argument("--limit", type=int, default=20)
     common(p)
     p.set_defaults(fn=search_accounts)
 
     p = sub.add_parser("search-videos", help="find videos by keyword, with views and date")
     p.add_argument("--platform", required=True, choices=plat)
     p.add_argument("--query", required=True)
-    p.add_argument("--limit", type=int, default=30)
-    p.add_argument("--sort", default="most-liked", choices=["relevance", "most-liked", "date-posted"],
-                   help="TikTok sort (default most-liked)")
-    p.add_argument("--sort-yt", default="viewCount", choices=["relevance", "viewCount", "date"],
-                   help="YouTube sort (default viewCount)")
     common(p)
     p.set_defaults(fn=search_videos)
 
     p = sub.add_parser("similar", help="snowball: accounts close to the given ones (Instagram, TikTok)")
     p.add_argument("--platform", required=True, choices=["instagram", "tiktok"])
     p.add_argument("--handle", required=True, action="append", help="handle or profile URL; repeatable")
-    p.add_argument("--limit", type=int, default=40)
     common(p)
     p.set_defaults(fn=similar)
+
+    p = sub.add_parser("candidates", help="all saved searches of a snapshot as one short table, a line per author (free)")
+    p.add_argument("--dir", required=True, help="snapshot folder research/<date> with search_*.json and similar_*.json")
+    p.add_argument("--new", action="store_true", help="only the authors the previous table did not have")
+    p.set_defaults(fn=candidates)
+
+    p = sub.add_parser("pick", help="authors worth showing to the user -> competitors.md with links (free)")
+    p.add_argument("--dir", required=True, help="the same snapshot folder")
+    p.add_argument("--add", action="append", help='"<number or @handle> | <role> | <why>"; repeatable; again - replaces role and why. '
+                                                  "Not from the search: youtube:@handle")
+    p.add_argument("--drop", action="append", help="number or @handle to take off the list; repeatable")
+    p.set_defaults(fn=pick)
 
     p = sub.add_parser("account-videos", help="videos of accounts, median views, outliers")
     p.add_argument("--platform", required=True, choices=plat)
@@ -658,17 +836,18 @@ def main():
     common(p)
     p.set_defaults(fn=table)
 
-    p = sub.add_parser("download", help="best videos to refs/<platform>_<id>/video.mp4, no sign-in; run from the topic folder")
+    p = sub.add_parser("download", help="best videos to refs/<platform>_<id>/video.mp4, no sign-in")
     p.add_argument("--url", required=True, action="append", help="reel, TikTok or YouTube link; repeatable")
-    p.add_argument("--refs", default="refs", help="folder for the videos (default refs)")
-    p.add_argument("--links", action="append", help="extra video_links.json (default: research/*/video_links.json)")
+    p.add_argument("--folder", default=".", help="topic folder <project>/topics/<topic>, or any folder inside it")
     common(p)
     p.set_defaults(fn=download)
 
     a = ap.parse_args()
-    global CACHE_HOURS, REFRESH
-    CACHE_HOURS, REFRESH = a.cache_hours, a.refresh
-    load_env(a.env)
+    for s in (sys.stdout, sys.stderr):
+        s.reconfigure(encoding="utf-8")
+    global REFRESH
+    REFRESH = a.refresh
+    load_env(getattr(a, "folder", None) or os.path.dirname(getattr(a, "out", None) or "") or ".")
     a.fn(a)
     save_links(getattr(a, "out", None) if a.cmd in ("search-videos", "account-videos") else None)
 

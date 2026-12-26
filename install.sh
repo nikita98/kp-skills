@@ -4,7 +4,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/nikita98/kp-skills/main/install.sh | bash
 # Переменные (для проверки и форков): KP_SKILLS_REPO (owner/repo), KP_SKILLS_REF (ветка), KP_SKILLS_ZIP (URL или
 # путь к zip), KP_SKILLS (имена скиллов через пробел), KP_NO_PROGRAMS=1 — только скилл, без программ,
-# KP_HOME — другая папка вместо ~/.kp-video, KP_NO_APP=1 — не открывать студию kp-video в конце,
+# KP_HOME — другая папка вместо ~/.kp-video,
 # KP_UI=plain — без перерисовки строки (одна строка на шаг), KP_UI=tty — перерисовка даже при перенаправлении вывода,
 # KP_ASCII=1 — полоска из # и - вместо блоков.
 # Весь вывод внешних программ пишется в ~/.kp-video/install.log (перезаписывается при каждом запуске).
@@ -294,7 +294,7 @@ main() {
   { [ -d "$HOME/.gemini" ] || have gemini; } && found+=("Gemini CLI")
   { [ -d "$HOME/.cursor" ] || have cursor-agent; } && found+=(Cursor)
 
-  local name t
+  local name t f
   for name in $skills; do
     [ -f "$src_root/$name/SKILL.md" ] || fatal "В архиве нет скилла $name."
     for t in "${targets[@]}"; do
@@ -303,6 +303,15 @@ main() {
       cp -R "$src_root/$name" "$t/$name"
       log "  $name → $t/$name"
     done
+    # помощники скилла — типы субагентов Claude Code; чужие файлы в этой папке не трогаем
+    case " ${targets[*]} " in *"/.claude/skills "*)
+      for f in "$src_root/$name"/assets/agents/*.md; do
+        [ -f "$f" ] || continue
+        mkdir -p "$HOME/.claude/agents"
+        cp -f "$f" "$HOME/.claude/agents/"
+        log "  ${f##*/} → $HOME/.claude/agents"
+      done ;;
+    esac
   done
   step_end
 
@@ -352,25 +361,7 @@ main() {
     say "Готово, всё установлено."
   fi
   if [ ${#found[@]} -gt 0 ]; then
-    # 5. Студия, раздел «Гайд»: дальше пользователь идёт по нему (app.py — локальная страница с полями для ключей; без Python — файлом без полей)
-    local skill_dir="$HOME/.agents/skills/kp-video" app_file="$kp/app.html" url="" opened=0
-    if [ -f "$skill_dir/assets/app/index.html" ]; then
-      mkdir -p "$kp" && cp "$skill_dir/assets/app/index.html" "$app_file"
-      if [ "${KP_NO_APP:-}" != "1" ]; then
-        py_ok && url=$(python3 "$skill_dir/scripts/app.py" --open --url 2>/dev/null) || url=""
-        if [ -n "$url" ]; then opened=1
-        elif [ "$os" = "Darwin" ]; then if open "$app_file" 2>/dev/null; then opened=1; fi
-        elif have xdg-open; then if xdg-open "$app_file" >/dev/null 2>&1; then opened=1; fi
-        fi
-      fi
-      if [ "$opened" = 1 ]; then
-        say "Дальше всё по шагам в студии «Контент стратег», она открылась в браузере."
-        if [ -n "$url" ]; then say "  Ссылка (Cmd + щелчок; работает, пока студия открыта): $url"; fi
-        say "  Закрыли её? Напишите агенту: «открой студию контент стратег»."
-      else
-        say "Дальше всё по шагам в студии «Контент стратег»: напишите агенту «открой студию контент стратег»."
-      fi
-    fi
+    say "Закройте агента (Claude, ChatGPT), откройте заново и напишите ему «Контент стратег»."
   else
     say "ИИ-агент не найден. Скилл положен в ~/.agents/skills — его увидит любой агент, который вы поставите:"
     say "  Claude Code — https://claude.com/product/claude-code (после установки запустите эту команду ещё раз)"

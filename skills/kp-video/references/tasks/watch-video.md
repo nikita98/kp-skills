@@ -1,19 +1,21 @@
-# Задание: проверить ролик
+# Task: check the video
 
-Ты видишь ролик впервые, как зритель и как придирчивый монтажёр. Найди дефекты; ничего не исправляй.
+You see the video for the first time, as a viewer and as a picky editor. Find defects; fix nothing.
 
-**Вход:** MP4 — черновик всего ролика в половинном размере, размер и громкость в нём не оценивай (или кусок с исправленными сценами и список, что исправляли: смотри только их); `qa/draft/contact_sheet.png` (кадр в секунду); `qa/draft/safe_zone.png` (кадр в 3 с, красным — зоны интерфейса); `qa/draft/final_check.json`; утверждённый `script_vN.json`; `audio/words.json`; `storyboard.json`; `brand.json`; `rhythm.md` образца, если есть. Свои кадры клади в `work/watch/` папки ролика.
+## Input
+MP4: a draft of the whole video at half size, do not judge its size or loudness; `qa/draft/contact_sheet.png` (a frame per second); `qa/draft/safe_zone.png` (a frame every 3 s, the interface zones in red); `qa/draft/final_check.json`; the approved `script_vN.json`; `audio/words.json`; `storyboard.json`; `brand.json`; `rhythm.md` of the sample, if any. Put your own frames into `work/watch/` of the video folder.
 
-Открой оба листа. Подозрительные места рассмотри одним листом, а не по кадру: `python <скилл>/scripts/sheet.py --folder <папка ролика> --video <ролик> --at 12.4,13.0,31.5 --out work/watch/look.png` (секунды — от начала голоса; у ролика заставка бренда — `--from -<её длина>`, дали кусок — `--from <секунда его начала>`); мелкий текст — отдельным кадром `ffmpeg -ss <с> -i <ролик> -frames:v 1 <файл>.png`. Умеешь смотреть видео со звуком — посмотри целиком, но листы всё равно открой: они дают таймкоды.
+Open both sheets. Look at suspicious places on one sheet, not frame by frame: `python scripts/sheet.py --folder "<video folder>" --video "<video>" --at 12.4,13.0,31.5 --out work/watch/look.png` (writes `look_1.png`, `look_2.png`…; seconds from the start of the voice; the video has a brand intro: `--from -<its length>`); small text as a separate frame: `ffmpeg -ss <s> -i <video> -frames:v 1 <file>.png`. If you can watch video with sound, watch it whole, but open the sheets anyway: they give the timecodes.
 
-## Что искать
-Как должен выглядеть кадр — `<скилл>/references/frame.md`.
-- **Текст:** орфография каждой надписи против сценария; обрезка; контраст; читается ли с телефона; слова не дублируют субтитры без смысла; текст и глаза не в красном.
-- **Кадр:** пустая нижняя треть или пустой кадр; предмет мелкий и висит в середине; графика закрывает лицо; сцены одинаковые по композиции; заглушки.
-- **Движение:** рывки, застывшие планы, обрыв анимации на склейке, лишние или пустые кадры.
-- **Синхронность:** субтитры и крупные слова появляются вместе с речью — сверь 3–4 места по `words.json`; губы аватара — 3–4 кадра каждого клипа в моменты гласных: рот открыт, не застыл, не отстаёт от слов.
-- **Бренд:** цвета и шрифты из `brand.json`; чужие логотипы, водяные знаки; у настоящих товаров верный вид.
-- **Звук**, если слышишь: ударения в числах и брендах, щелчки на склейках, музыка глушит речь, дубли фраз.
-- **Как зритель:** понятно ли в первые 2 секунды, о чём ролик; где становится скучно.
+## What to look for
+How a frame must look is in `frame.md` (in Russian), printed together with this task.
+- **Text:** the spelling of every Russian caption against the script; cut-off text; contrast; is it readable on a phone; words do not repeat the subtitles for no reason; text and eyes are not in the red.
+- **Frame:** an empty lower third or an empty frame; an object that is small and hangs in the middle; graphics covering the face; scenes with the same composition; placeholders.
+- **Motion:** jerks, frozen shots, animation cut off at a join, extra or empty frames.
+- **Sync:** subtitles and large words appear together with the speech: compare 3–4 places with `words.json`; the avatar's lips: 3–4 frames of every clip at vowels: the mouth is open, not frozen, not late.
+- **Brand:** colours and fonts from `brand.json`; foreign logos, watermarks; real products look right.
+- **Sound**, if you hear it: stress in numbers and brands, clicks at the joins, music drowning the speech, repeated phrases.
+- **As a viewer:** is it clear in the first 2 seconds what the video is about; where does it get boring.
 
-**Вернуть:** список «таймкод — что не так — насколько мешает (исправить обязательно / лучше исправить) — предложение». Отдельно — что не смог проверить. Дефектов нет — так и скажи, не придумывай.
+## Return
+In Russian, a list "timecode, what is wrong, how much it matters (исправить обязательно / лучше исправить), suggestion". Separately, what you could not check. No defects: say so, do not invent any.

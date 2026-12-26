@@ -14,12 +14,13 @@ search: 1-2 words, about 20 posts per query (longer phrases come back empty); ac
 Neither has views, `post` does.
 Reactions = likes + replies + reposts + quotes. Outlier = reactions >= the median of the account's own posts (at least 1)
 x --factor (default 2). Reposts of others are left out. media: true - the text comes with a photo or video.
-Balance: python <kp-video>/scripts/competitors.py credits. Python 3.10+, stdlib only.
+Balance: competitors.py credits of kp-video. Python 3.10+, stdlib only.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import statistics
 import sys
@@ -29,6 +30,9 @@ from pathlib import Path
 
 import kpvideo  # noqa: F401  puts kp-video/scripts on sys.path
 import competitors as kp  # noqa: E402
+
+MANY = 300  # reactions of a post that took off; of an outlier of a small author - a fifth of it
+SHOW = 40   # posts in one list
 
 
 WORKERS = 6  # requests at a time
@@ -174,9 +178,9 @@ def cmd_top(a) -> None:
                     found.setdefault(p["url"], {}).update({k: v for k, v in p.items() if v is not None})
     # an outlier of a small account is worth reading too, but not a post that three people liked
     best = [p for p in by_reactions(list(found.values()))
-            if (p.get("reactions") or 0) >= a.min_reactions or (p.get("outlier") and (p.get("reactions") or 0) >= a.min_reactions / 5)]
-    out = [f"# Залетевшие посты: {len(best[:a.limit])} из {len(found)}\n"]
-    for p in best[:a.limit]:
+            if (p.get("reactions") or 0) >= MANY or (p.get("outlier") and (p.get("reactions") or 0) >= MANY / 5)]
+    out = [f"# Залетевшие посты: {len(best[:SHOW])} из {len(found)}\n"]
+    for p in best[:SHOW]:
         ratio = f" · x{p['ratio']:.1f} к медиане автора" if p.get("ratio") is not None else ""
         out.append(f"---\n@{p.get('author')} · {p.get('date') or 'дата неизвестна'} · реакций {kp.fmt(p.get('reactions'))}, лайков {kp.fmt(p.get('likes'))}, "
                    f"ответов {kp.fmt(p.get('replies'))}{ratio}{' · с фото или видео' if p.get('media') else ''}\n{p['url']}\n\n{p['text'].strip()}\n")
@@ -190,7 +194,6 @@ def main() -> None:
         except Exception:
             pass
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--env", help="файл с ключами вместо ~/.kp-video/keys.env")
     ap.add_argument("--refresh", action="store_true", help="спросить заново, мимо кэша (стоит кредит)")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
@@ -213,15 +216,13 @@ def main() -> None:
     p.set_defaults(fn=cmd_table)
     p = sub.add_parser("top", help="залетевшие посты целиком из search и account-posts")
     p.add_argument("--in", dest="input", required=True, action="append")
-    p.add_argument("--min-reactions", type=int, default=300)
-    p.add_argument("--limit", type=int, default=40)
     p.set_defaults(fn=cmd_top)
     for p in sub.choices.values():
         p.add_argument("--out", help="записать в файл, а не на экран")
 
     a = ap.parse_args()
     kp.REFRESH = a.refresh
-    kp.load_env(a.env)
+    kp.load_env(os.path.dirname(a.out or "") or ".")
     a.fn(a)
 
 

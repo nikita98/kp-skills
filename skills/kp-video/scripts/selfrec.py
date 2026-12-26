@@ -7,9 +7,10 @@ no TTS, no avatar, no HeyGen credits.
   python selfrec.py prepare --folder <video folder> <file> [<file> ...]
       files in the given order -> self/take_vN.mp4 (1080x1920, 30 fps, H.264 + AAC; a horizontal or other-size
       video is scaled to cover 9:16 and cropped around the centre) and audio/voice.wav from the same take.
-      Earlier audio/voice*.wav and audio/words.json are moved to audio/old/<time>/. Then:
+      Earlier audio/voice*.wav and audio/words.json are moved to audio/old/<time>/. Frames of the take are put on
+      one sheet, work/look/take_vN_1.png: the agent looks at the picture before the user is asked about it. Then:
       python clean_voice.py --folder <video folder>      (studio sound of the voice)
-      python transcribe.py voice --folder <video folder> --script script/script_vN.json
+      python transcribe.py voice --folder <video folder>
 
   python selfrec.py voice --folder <video folder> <file> [<file> ...]
       voice only, no picture: the user records the voice-over on the phone (voice memo, any audio or video file) ->
@@ -36,22 +37,21 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from guard import protect, require_unchanged  # noqa: E402  approved files are checked by the script itself
+import sheet  # noqa: E402
+import texts  # noqa: E402
+from guard import file_of, protect, reel, require_unchanged  # noqa: E402  approved files are checked by the script itself
+from shared import die  # noqa: E402
+from storyboard import board  # noqa: E402
 
 W, H, FPS = 1080, 1920, 30
 PERSON_SHOTS = ("avatar", "overlay")
 AUDIO = ("voice.wav", "voice_raw.wav", "voice_before.wav", "voice_clean.json", "words.json", "captions.json")
 
 
-def die(msg: str, code: int = 1) -> None:
-    print(f"ОШИБКА: {msg}", file=sys.stderr)
-    sys.exit(code)
-
-
 def tool(name: str) -> str:
     p = shutil.which(name)
     if not p:
-        die(f"нет {name}: поставь ffmpeg (references/setup.md)")
+        die(f"нет {name}: поставь ffmpeg — {texts.read('setup', 'Установка')}")
     return p
 
 
@@ -81,13 +81,13 @@ def next_take(d: Path) -> Path:
 def cmd_prepare(a) -> int:
     folder = a.folder
     protect(folder, [folder / "audio" / "voice.wav", folder / "audio" / "words.json", folder / "audio" / "captions.json"],
-            "selfrec.py prepare")
-    files = [Path(f) for f in a.files]
+            "подготовка записи")
+    files = [file_of(folder, f) for f in a.files]
     for f in files:
         if not f.is_file():
             die(f"нет файла {f}")
         if not has_audio(f):
-            die(f"в {f} нет звука: своя запись — это и голос, и картинка")
+            die(f"в {f} нет звука: живая запись — это и голос, и картинка")
     (folder / "self").mkdir(parents=True, exist_ok=True)
     take = next_take(folder / "self")
     ff = tool("ffmpeg")
@@ -116,11 +116,16 @@ def cmd_prepare(a) -> int:
     info = {"take": take.relative_to(folder).as_posix(), "sources": [str(f) for f in files], "duration": round(dur, 3),
             "size": [W, H], "fps": FPS, "voice": "audio/voice.wav", "made": time.strftime("%Y-%m-%d %H:%M:%S")}
     (folder / "self" / "take.json").write_text(json.dumps(info, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-    print(f"Готово: {info['take']}, {dur:.1f} с; звук — audio/voice.wav.\n"
-          f"Дальше: python clean_voice.py --folder {folder} (студийный звук), затем "
-          f"python transcribe.py voice --folder {folder} --script script/script_vN.json "
-          f"(таймкоды слов по записи и сверка со сценарием)")
+    frames = [(take, dur * (n + 0.5) / sheet.FITS, f"{dur * (n + 0.5) / sheet.FITS:.1f}") for n in range(sheet.FITS)]
+    look = sheet.write([(*sheet.layout(len(frames)), frames)], folder / "work" / "look" / f"{take.stem}.png")[0]
+    print(f"Готово: {info['take']}, {dur:.1f} с; звук — audio/voice.wav.\nКадры записи — открой: {look.as_posix()}\n"
+          + after(folder))
     return 0
+
+
+def after(folder: Path) -> str:
+    return ("Дальше — студийный звук, затем таймкоды слов по записи и сверка со сценарием:\n  "
+            + texts.command("clean_voice.py", "--folder", folder) + "\n  " + texts.command("transcribe.py", "voice", "--folder", folder))
 
 
 def move_old_audio(folder: Path) -> Path:
@@ -139,8 +144,8 @@ def move_old_audio(folder: Path) -> Path:
 def cmd_voice(a) -> int:
     folder = a.folder
     protect(folder, [folder / "audio" / "voice.wav", folder / "audio" / "words.json", folder / "audio" / "captions.json"],
-            "selfrec.py voice")
-    files = [Path(f) for f in a.files]
+            "подготовка голоса")
+    files = [file_of(folder, f) for f in a.files]
     for f in files:
         if not f.is_file():
             die(f"нет файла {f}")
@@ -165,8 +170,7 @@ def cmd_voice(a) -> int:
     (folder / "self").mkdir(exist_ok=True)
     (folder / "self" / "voice.json").write_text(json.dumps(info, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     print(f"Готово: audio/voice.wav, {info['duration']:.1f} с — живой голос без картинки.\n"
-          f"Дальше: python clean_voice.py --folder {folder} (студийный звук), затем "
-          f"python transcribe.py voice --folder {folder} --script script/script_vN.json")
+          + after(folder))
     return 0
 
 
@@ -176,15 +180,12 @@ def cmd_segments(a) -> int:
     info_p = folder / "self" / "take.json"
     take = a.take or (json.loads(info_p.read_text(encoding="utf-8-sig"))["take"] if info_p.is_file() else None)
     if not take or not (folder / take).is_file():
-        die("нет записи: сначала selfrec.py prepare (или --take self/take_vN.mp4)")
+        die("нет записи: сначала " + texts.command("selfrec.py", "prepare", "--folder", folder, "<файл записи>"))
     sb_p = folder / "storyboard" / "storyboard.json"
-    try:
-        sb = json.loads(sb_p.read_text(encoding="utf-8-sig"))
-    except (OSError, ValueError) as e:
-        die(f"не прочитать {sb_p}: {e}")
+    sb = board(folder)
     take_dur = duration(folder / take)
     segs, changed = [], False
-    for s in sb.get("scenes", []):
+    for s in sb["scenes"]:
         if s.get("shot") not in PERSON_SHOTS:
             continue
         start, end = float(s["start"]), float(s["end"])
@@ -206,7 +207,7 @@ def cmd_segments(a) -> int:
     if out.exists():
         old = json.loads(out.read_text(encoding="utf-8-sig"))
         if any(x.get("service") != "self" for x in old):
-            die(f"{out} — отрезки HeyGen; своя запись и аватар HeyGen в одном ролике не смешиваются")
+            die(f"{out} — отрезки HeyGen; живая запись и аватар HeyGen в одном ролике не смешиваются")
     out.write_text(json.dumps(segs, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     if changed:
         sb_p.write_text(json.dumps(sb, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
@@ -225,13 +226,13 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("prepare", help="запись → self/take_vN.mp4 и audio/voice.wav")
-    p.add_argument("--folder", required=True, type=Path)
+    p.add_argument("--folder", required=True, type=reel)
     p.add_argument("files", nargs="+", help="файлы записи по порядку")
     p = sub.add_parser("voice", help="только голос, без картинки → audio/voice.wav")
-    p.add_argument("--folder", required=True, type=Path)
+    p.add_argument("--folder", required=True, type=reel)
     p.add_argument("files", nargs="+", help="файлы голоса по порядку (диктофон, аудио или видео)")
     p = sub.add_parser("segments", help="отрезки записи по раскадровке → avatar/segments.json")
-    p.add_argument("--folder", required=True, type=Path)
+    p.add_argument("--folder", required=True, type=reel)
     p.add_argument("--take", help="запись, путь от папки ролика (по умолчанию из self/take.json)")
     a = ap.parse_args()
     return {"prepare": cmd_prepare, "voice": cmd_voice, "segments": cmd_segments}[a.cmd](a)

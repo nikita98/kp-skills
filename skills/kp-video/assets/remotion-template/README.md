@@ -1,49 +1,37 @@
-# Проект Remotion для kp-video
+# Remotion project for kp-video
 
-Один проект на проект пользователя: `<проект>/remotion/`. Каждый ролик — две композиции (видео и обложка) по записи в `videos.json`; данные ролика копируются из `<проект>/topics/<topic>/videos/<папка ролика>/` в `public/<video_id>/`. Код для нового ролика не правится, кроме сцен моушн-дизайна (`src/scenes/`).
+One project per project of the user: `<project>/remotion/`. Every video is two compositions (the video and the cover) made from a record in `videos.json`; its data are copied from `<project>/topics/<topic>/videos/<video folder>/` to `public/<video_id>/`. The code is not changed for a new video, except the motion design scenes (`src/scenes/`).
 
-Лицензия Remotion: бесплатно для частных лиц и компаний до 3 человек, больше — платная Company License (https://www.remotion.dev/license).
+Remotion licence: free for individuals and companies of up to 3 people, above that a paid Company License (https://www.remotion.dev/license).
 
-## Установка (один раз на проект; пакеты — один раз на компьютер)
+Everything is run by one script of the skill, `render.py`: it creates the project, links the packages (one copy per computer, `~/.kp-video/remotion/<versions>/node_modules`), copies the data of the video before every render, picks the next free version, checks the result. Never run `npm` in this folder: it has no commands of its own.
+
+## Commands
 ```
-xcopy /E /I <скилл>\assets\remotion-template <проект>\remotion      (Windows)
-cp -R <скилл>/assets/remotion-template <проект>/remotion             (macOS)
-python <скилл>/scripts/shared.py remotion <проект>/remotion
+python scripts/render.py sync --folder "<video folder>"                   data of the video into the project, nothing is rendered
+python scripts/render.py brief --folder "<video folder>" --scene s02,s03   sync, then all that is needed to write these scenes
+python scripts/render.py look --folder "<video folder>" --scene s02,s03   frames of scenes on sheets; --at 4.2,9.6: chosen seconds
+python scripts/render.py test --folder "<video folder>"                   the first 8-12 s for checkpoint D; --until <s>: up to here
+python scripts/render.py draft --folder "<video folder>"                  the whole video at half size, then the check
+python scripts/render.py final --folder "<video folder>"                  full render, loudness, cover, then the check
+python scripts/render.py patch --folder "<video folder>" --scene s08      new pictures of some scenes in the last final video
+python scripts/render.py sound --folder "<video folder>"                  new music, effects and levels in the last final video
+python scripts/render.py cover --folder "<video folder>"                  the cover only
+python scripts/render.py studio --folder "<video folder>"                 preview at http://localhost:3000, works until stopped
 ```
-`node_modules` проекта — ссылка на общую установку `~/.kp-video/remotion/<версии>/node_modules`. `npm install` в проекте не запускать.
-- Node 20+, ffmpeg и ffprobe в PATH (для `sync` и `loudnorm`).
-- Общая `node_modules` — около 300 МБ; первый рендер скачивает Chrome Headless Shell (~131 МБ) в `node_modules/.remotion/`.
-- npm 12 блокирует install-скрипт esbuild и пишет предупреждение; рендер работает и без него. Если сборка падает на esbuild — `npm install-scripts approve esbuild`.
-- Для шрифтов (Google Fonts) в studio и при рендере нужен интернет.
+- Failed: the end of the output of Node is on the screen, all of it in `work/render.log` of the video folder.
+- Files of the template are refreshed when the skill is updated; a file changed in the project goes to `.old/`. Your own code belongs in `src/scenes/`.
+- Video card: rendering starts with `--gl=angle` and repeats once without it if that fails.
+- `patch` draws again the frames between the nearest key frames around each scene and copies the rest and the sound; times, words, subtitles and the brand kit must be the same as in the final video, otherwise it refuses. Changed both picture and sound: `patch`, then `sound`.
+- Studio picks up changes of the code itself; after a change of the video files run `sync` and reload the page.
 
-## Данные ролика
-```
-npm run sync -- ../topics/<topic>/videos/<папка ролика>
-```
-Копирует в `public/<video_id>/` (те же относительные пути, что в папке ролика): `audio/voice.wav`, `audio/words.json`, `audio/captions.json`, `avatar/segments.json` и клипы, `storyboard/storyboard.json`, всю папку `assets/`. `brand.json` (по умолчанию ближайший выше папки ролика: папка темы, если у темы свой, иначе `<проект>/user/`; или `--brand <путь>`), его логотип и звуки бренд-кита — в `public/_brand/`. Пишет `public/<video_id>/meta.json`: длительность голоса, размеры клипов, наличие альфа-канала, громкость (LUFS) голоса, музыки и эффектов. Проверяет шрифты `brand.json` (есть в Google Fonts, есть кириллица) и записывает их импорты в `src/lib/fonts.generated.ts` — в сборку попадают только эти шрифты. Добавляет ролик в `videos.json` и печатает команды рендера.
+## Video data
+`video_id` = `<topic>_<video folder>`. The composition id is the same with `-` instead of `_`, the cover ends with `-cover`: `cooking_2026-12-01_slug` → `cooking-2026-12-01-slug`, `cooking-2026-12-01-slug-cover`. Studio shows the videos in folders by `topic`.
 
-Запускать заново после любой правки в папке ролика или `brand.json` (неизменённые файлы пропускаются).
+Required are `storyboard/storyboard.json`, `audio/voice.wav`, `audio/words.json` and `audio/captions.json`; without the last three only a video without voice: `"voice": "none"` in `storyboard.json` (music and plates, it lasts until the end of the last scene, no subtitles, music at −14 LUFS). No `avatar/segments.json`: no person.
 
-`video_id` = `<topic>_<папка ролика>` для папки `topics/<topic>/videos/<папка ролика>`: ролики разных тем с одной датой и slug не совпадают. В `videos.json` у записи есть `topic` — studio показывает ролики папками по темам.
-
-Id композиции — `video_id` с `_` → `-` (Remotion разрешает в id только латиницу, цифры и `-`): `cooking_2026-12-01_slug` → `cooking-2026-12-01-slug`, обложка — `cooking-2026-12-01-slug-cover`.
-
-Обязательны только `audio/voice.wav` и `audio/words.json`; без них — только ролик без голоса: `"voice": "none"` в `storyboard.json` (музыка и плашки, длительность — до конца последней сцены, субтитров нет, музыка на громкости ролика −14 LUFS). Без `captions.json` субтитры строятся из `words.json`; без `segments.json` — нет аватара; без `storyboard.json` — нет сцен, музыки и эффектов.
-
-## Что берётся из файлов
-| Файл | Что делает |
-|---|---|
-| `words.json` | длительность ролика (`duration`, иначе конец последнего слова), приглушение музыки |
-| `captions.json` | субтитры по словам (`createTikTokStyleCaptions`), активное слово — `kit.captions.highlight` |
-| `segments.json` | клипы аватара на своих таймкодах; `.webm` с альфой — `<OffthreadVideo transparent>`, MP4 — `<Video>` из `@remotion/media`; звук клипов выключен |
-| `storyboard.json` | сцены (`src/scenes/`), `avatar_layout`, `transition_in: "brand"`, `captions: false`, `sfx`, `music`, `cover` |
-| `brand.json` | палитра, шрифты (`@remotion/google-fonts`, кириллица), логотип, `kit` |
-
-Поля `storyboard.json` — `references/stages/storyboard.md` скилла. Подробности, которых там нет: `cover.at` — секунда от начала клипа, `cover.zoom` — увеличение от нижнего края, поднимает лицо под хук; `avatar_layout: background` — человек во весь кадр под `Front`, затемнён. Ещё шаблон читает:
-- `brand.json`: `"kit"` (ниже), `"font_weights": {"display": ["700"]}` (необязательно).
-- `videos.json`: `[{"id": "<video_id>", "kit": {...}}]` — `kit` переопределяет бренд-кит для одного ролика.
-
-## Бренд-кит (`brand.json` → `kit`)
+## Brand kit
+`brand.json` → `kit`; the values below are the defaults (`src/lib/kit.ts`), write only the differences:
 ```json
 "kit": {
   "captions":   {"enabled": true, "font": "display", "weight": 700, "size": 84, "uppercase": true,
@@ -59,62 +47,59 @@ Id композиции — `video_id` с `_` → `-` (Remotion разрешае
   "avatar":     {"layout": "full", "zoom": 1.0, "focus_x": 0.5, "focus_y": 0.35, "circle_px": 560, "border": "light", "background_dim": 0.45, "background_blur": 0}
 }
 ```
-Цвета — имя роли палитры или HEX. Пути (`logo`, `sfx`) — относительно папки `brand.json`. Значения выше — значения по умолчанию (`src/lib/kit.ts`), в `brand.json` пишутся только отличия.
-- Заставка (`intro`) идёт до голоса и сдвигает весь ролик; концовка (`outro`) — после голоса. По умолчанию выключены: хук должен быть в первую секунду.
-- Плашка автора — с `from` по `from + duration` секунд от начала голоса, сверху или снизу окна текста.
-- Субтитры в раскладке `bottom` (`captions.bottom_layout`): `seam` — на стыке графики и окна аватара, `above` — над окном, `inside` — как в других раскладках, по `bottom_px`.
-- Фирменный переход — на сценах с `"transition_in": "brand"`, по центру начала сцены.
-- Аватар: `layout` по умолчанию для всех клипов; `zoom` > 1 кадрирует края (например, логотип сервиса), `focus_y` — где лицо по высоте клипа (0 — верх); `background_dim` (0…1) и `background_blur` (px) — затемнение и размытие человека под графикой в раскладке `background`. Своя запись (`selfrec.py`): у отрезков `segments.json` есть `trim` — с какой секунды записи начинать отрезок.
+A colour is a role of the palette or HEX. Paths (`logo`, `sfx`) are relative to the folder of `brand.json`. Next to `kit` there may be `"font_weights": {"display": ["700"]}`. `kit` in a record of `videos.json` overrides the brand kit for one video.
+- `intro` goes before the voice and shifts the whole video, `outro` after the voice. Both are off by default: the hook must be in the first second.
+- `author_tag` is shown from `from` for `duration` seconds from the start of the voice, at the top or bottom of the text window.
+- `captions.bottom_layout`, the subtitles in the layout `bottom`: `seam` at the join of the graphics and the avatar window, `above` over the window, `inside` as in the other layouts, by `bottom_px`.
+- `transition` works in scenes with `"transition_in": "brand"`, centred on the start of the scene.
+- `avatar`: `layout` is the default for all clips; `zoom` > 1 crops the edges (for example the logo of a service); `focus_y` is where the face is in the height of the clip (0 is the top); `background_dim` (0…1) and `background_blur` (px) darken and blur the person under the graphics in the layout `background`.
 
-## Сцены — точка расширения
-`src/scenes/index.ts`: объект `SCENES`, ключ — `"<video_id>/<id сцены>"`, `"<id сцены>"` или тип кадра (`shot`). Значение — `{Back, Front}`: `Back` рисуется под аватаром, `Front` — над ним и под субтитрами. Сцена живёт в `<Sequence>` от `start` до `end`; `useCurrentFrame()` считает от начала сцены. Данные — `useVideo()` (слова, бренд, шрифты `fonts.display`, цвета `c('accent')`, файлы `file('assets/x.png')`, секунды → кадры `f(1.2)`), `useWordFrame()(i)` — кадр слова. Без своей сцены: у сцены есть `media` — `Footage` (`src/scenes/Footage.tsx`: фото или видео из `assets/` во весь кадр, `cover` с центром `focus_x/focus_y` или `contain` поверх размытой копии, плавный наезд `zoom`, звук видео по `volume_db`, иначе выключен; `on_screen` — плашками сверху в окне текста); иначе `Placeholder` — пример-заглушка: фон из палитры и `on_screen` в момент слова.
+## Scenes
+Layers from the bottom: `Back`, the person, `Front`, the brand transition, subtitles. A `brand` transition covers the frame around the start of a scene, 0.5 s unless the kit says otherwise: entrances are seen from 0.25 s on.
 
-Текст и цифры — в `SAFE_BOX`, предметы, фото и фигуры — по всему кадру, `FRAME_BOX` (`src/lib/kit.ts`).
+`src/scenes/index.ts`: the object `SCENES`, the key is `"<video_id>/<scene id>"`, `"<scene id>"` or the type of the shot (`shot`). The value is `{Back, Front}`: `Back` is drawn under the person, `Front` above them and under the subtitles. A scene lives in a `<Sequence>` from `start` to `end`; `useCurrentFrame()` counts from the start of the scene.
+- `useVideo()`: words, brand, fonts `fonts.display`, colours `c('accent')`, files `file('assets/x.png')`, seconds to frames `f(1.2)`. `useWordFrame()(i)`: the frame a word starts at, counted from the start of the voice; inside a scene it is `useWordFrame()(i) - f(scene.start)`, `scene` comes to the component as a prop.
+- Text and numbers are in `SAFE_BOX`; objects, photos and shapes over the whole frame, `FRAME_BOX` (`src/lib/kit.ts`).
+- Without a component: a scene with `media` is drawn by `Footage` (`src/scenes/Footage.tsx`: a photo or video over the whole frame, `on_screen` as plates at the top of the text window), any other by `Placeholder`: a background from the palette and `on_screen` at its word.
+- In `cover`, `at` is a second of the clip, `zoom` enlarges from the lower edge and lifts the face under the hook. `avatar_layout: background`: the person over the whole frame under `Front`, darkened.
+- Clips of the person are placed by `segments.json`, their sound is off: `.webm` with alpha through `<OffthreadVideo transparent>`, MP4 through `<Video>` of `@remotion/media`; `trim` is the second of the recording a part starts at.
 
-## Команды
+A component as code: only the wiring, how a frame must look is in `frame.md`. In `src/scenes/index.ts`: `import {Count} from './<video_id>/Count';` and in `SCENES` `'<video_id>/s02': {Back: Count},`.
+```tsx
+import React from 'react';
+import {AbsoluteFill, spring, useCurrentFrame, useVideoConfig} from 'remotion';
+import {useVideo, useWordFrame} from '../../lib/context';
+import {fitWords} from '../../lib/fit';
+import {SAFE_BOX} from '../../lib/kit';
+import type {SceneProps} from '../index';
+
+export const Count: React.FC<SceneProps> = ({scene}) => {
+  const {fonts, c, f} = useVideo();
+  const {fps} = useVideoConfig();
+  const frame = useCurrentFrame();
+  const word = useWordFrame();
+  const at = (i: number) => word(i) - f(scene.start); // the frame of the scene when word i is said
+  const line = scene.on_screen?.[0];
+  if (!line) return null;
+  const s = spring({frame: frame - at(line.at_word ?? 0), fps, config: {damping: 14, stiffness: 160}});
+  const fontSize = fitWords(line.text, {family: fonts.display, size: 150, room: SAFE_BOX.width});
+  return (
+    <AbsoluteFill style={{background: c('bg')}}>
+      <div style={{position: 'absolute', ...SAFE_BOX, fontFamily: fonts.display, fontWeight: 700, fontSize, color: c('light'), opacity: s, transform: `scale(${s})`}}>{line.text}</div>
+    </AbsoluteFill>
+  );
+};
 ```
-npm run studio                                                    # предпросмотр http://localhost:3000
-npm run render:test  -- <comp_id> ../topics/<topic>/videos/<папка ролика>/out/test_v1.mp4    # первые 10 с (кадры 0-299)
-npm run render       -- <comp_id> ../topics/<topic>/videos/<папка ролика>/out/render_v1.mp4  # полный, H.264 CRF 18
-npm run render:draft -- <comp_id> ../topics/<topic>/videos/<папка ролика>/out/draft_v1.mp4   # черновик 540x960
-npm run cover        -- <comp_id>-cover ../topics/<topic>/videos/<папка ролика>/out/cover_v1.png
-npm run loudnorm     -- ../topics/<topic>/videos/<папка ролика>/out/render_v1.mp4 ../topics/<topic>/videos/<папка ролика>/out/final_v1.mp4
-npm run remix        -- <comp_id> ../topics/<topic>/videos/<папка ролика>/out/final_v1.mp4 ../topics/<topic>/videos/<папка ролика>/out/final_v2.mp4   # только звук
-npm run patch        -- <comp_id> ../topics/<topic>/videos/<папка ролика>/out/final_v1.mp4 ../topics/<topic>/videos/<папка ролика>/out/final_v2.mp4 --scene s08
-npm run typecheck
+
+## Files
 ```
-- Studio: пользователь смотрит ролик, называет правки по секундам (таймлайн внизу, текущее время — слева над ним). После правки файлов ролика — `npm run sync`, studio подхватывает изменения кода и `videos.json` сам; данные из `public/` — после обновления страницы (проверить).
-- Сетка зоны текста (слева 70, справа 180, сверху 250, снизу 670 px) видна в studio и не попадает в рендер. Выключить в studio — справа Props → JSON → `{"videoId": "<video_id>", "showSafeZone": false}`; предупреждение «Can't save default props» — норма. Кадр с сеткой из рендера: `npx remotion still <comp_id> out/grid.png --frame=60 --props=props/safezone.json`.
-- Видеокарта — `render`, `render:test`, `render:draft`, `cover`, `patch`, `remix` запускаются с `--gl=angle` (`scripts/render.mjs`, `scripts/util.mjs`); не получилось — один повтор в обычном режиме, сам. Другой режим — `--gl=<режим>` после `--`, тогда без повтора. Известное ограничение `angle` — утечка памяти на длинных рендерах (https://www.remotion.dev/docs/gl-options): сбой посреди рендера тоже кончается повтором.
-- Время, i5-4430 (4 потока) и GTX 660, ролик 52 с: полный рендер — 3 мин 20 с, без видеокарты — 6 мин 25 с; отрезок 4 с в половинном размере — 30 с вместо 42, из них ~20 с — подготовка. На других компьютерах не замерено.
-- `--concurrency` не меняй: 3 и 4 потока на 4-поточном процессоре не быстрее двух, по умолчанию — половина потоков.
-- `loudnorm` — два прохода ffmpeg loudnorm (−14 LUFS, −1 dBTP, LRA 11), видео копируется без перекодирования, звук AAC 192k 48 кГц; третий проход проверяет результат. Ключи `--i`, `--tp`, `--lra`, `--bitrate`, `--audio <файл>` (звук из другого файла, видео из первого).
-
-- Свои команды ffmpeg: в новых версиях нет `-filter_complex_script`, вместо него `-/filter_complex file.txt`; для `drawtext` на Windows указывай `fontfile='C\:/Windows/Fonts/arial.ttf'`.
-
-### Правки без полного рендера
-- `remix` — только звук: музыка, эффекты, громкости из `storyboard.json` и звуки бренд-кита. Remotion рендерит одну звуковую дорожку с `--props={"audioOnly":true}` (сцены, аватар и субтитры не монтируются), `loudnorm --audio` кладёт её на готовую картинку без перекодирования видео. Ролик 52 с — 26 с (замер без видеокарты). Длительность ролика должна совпасть, иначе ошибка.
-- `patch` — одна сцена или отрезок: `--scene s08` (несколько — `--scene s07,s08`) или `--from 28.7 --to 34.9` (секунды как в `storyboard.json`, интро бренда учитывается само). Перерисовываются кадры между ближайшими ключевыми кадрами вокруг каждой сцены (+15 кадров запаса, `--margin`), остальное видео и звук копируются; проверяются число кадров и декодирование. `--crf` должен совпадать с базовым рендером (по умолчанию 18). Режим (видеокарта или нет) — как у последнего полного рендера этой композиции (`.render-modes.json`), чтобы не было шва; записи нет — обычный. Две сцены ролика 52 с без видеокарты — 2 мин 45 с. Ключевые кадры — не реже раза в 2 с (`setGopSize(60)` в `remotion.config.ts`).
-- Полный рендер уже есть, тайминги сцен, голос и субтитры всего ролика те же — `patch`, а не второй полный рендер.
-- Когда нужен полный рендер: сдвинулись тайминги сцен или слов, изменились субтитры по всему ролику, бренд-кит (шрифты, цвета), длительность. Правка картинки и звука сразу — `patch`, потом `remix`.
-
-## Файлы
-```
-package.json, remotion.config.ts, tsconfig.json
-videos.json                реестр роликов
-props/safezone.json        {"showSafeZone": true} для --props
-scripts/sync-video.mjs     данные ролика -> public/, meta.json, videos.json
-scripts/loudnorm.mjs       нормализация громкости в два прохода
-scripts/remix.mjs          пересборка только звука на готовой картинке
-scripts/patch.mjs          перерендер сцены и вклейка в готовый ролик
-scripts/render.mjs         render и still на видеокарте, с повтором без неё
-scripts/util.mjs           общие функции скриптов (ffmpeg, ffprobe, Remotion)
-src/Root.tsx               композиции по реестру
-src/Video.tsx              слои ролика
-src/Cover.tsx              обложка
+videos.json                registry of videos
+scripts/                   parts of render.py in Node
+src/Root.tsx               compositions from the registry
+src/Video.tsx, Cover.tsx   layers of the video; the cover
 src/layers/                Avatar, Effects, Captions, Sound, SafeZone
-src/effects/               слово и картинка за человеком (поле effects; описание — `references/effects.md` скилла)
-src/kit/                   BrandCard (заставка, концовка), AuthorTag, BrandTransition
-src/scenes/                точка расширения для сцен + Placeholder
-src/lib/                   загрузка данных, шрифты (fonts.generated.ts пишет sync), бренд-кит, пути
+src/effects/               a word and a picture behind the person (the field effects)
+src/kit/                   BrandCard (intro, outro), AuthorTag, BrandTransition
+src/scenes/                extension point for scenes, Footage, Placeholder
+src/lib/                   data loading, fonts (fonts.generated.ts is written by sync), brand kit, paths
 ```

@@ -1,5 +1,5 @@
 // Loads brand fonts by name from brand.json through @remotion/google-fonts.
-// `npm run sync` resolves the names in brand.json "fonts" (any Google Fonts family,
+// scripts/sync-video.mjs resolves the names in brand.json "fonts" (any Google Fonts family,
 // must have a cyrillic subset) and writes their imports to fonts.generated.ts.
 // Font files come from fonts.gstatic.com: internet is needed for studio and render.
 import {useEffect, useState} from 'react';
@@ -35,7 +35,7 @@ export const loadGoogleFont = (name: string, weights: string[]): Promise<string>
   const p = (async () => {
     const family = Object.keys(FONT_LOADERS).find((k) => norm(k) === norm(name));
     if (!family) {
-      throw new Error(`Font "${name}" from brand.json is not in src/lib/fonts.generated.ts. Run: npm run sync -- <video folder>`);
+      throw new Error(`Font "${name}" from brand.json is not in src/lib/fonts.generated.ts. Run render.py sync of the skill`);
     }
     const font = await FONT_LOADERS[family]();
     const info = font.getInfo();

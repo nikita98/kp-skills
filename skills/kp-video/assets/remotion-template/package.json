@@ -3,18 +3,6 @@
   "version": "1.0.0",
   "private": true,
   "description": "Remotion project for kp-video: one project per user project, one composition per video",
-  "scripts": {
-    "sync": "node scripts/sync-video.mjs",
-    "studio": "remotion studio",
-    "render:test": "node scripts/render.mjs render --codec=h264 --crf=18 --frames=0-299",
-    "render": "node scripts/render.mjs render --codec=h264 --crf=18",
-    "render:draft": "node scripts/render.mjs render --codec=h264 --crf=23 --scale=0.5",
-    "cover": "node scripts/render.mjs still --frame=0 --image-format=png",
-    "loudnorm": "node scripts/loudnorm.mjs",
-    "remix": "node scripts/remix.mjs",
-    "patch": "node scripts/patch.mjs",
-    "typecheck": "tsc --noEmit"
-  },
   "dependencies": {
     "@remotion/captions": "4.0.548",
     "@remotion/cli": "4.0.548",

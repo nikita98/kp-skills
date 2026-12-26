@@ -4,9 +4,9 @@
 
   avatar on screen      the share from «Аватар на экране» in topic.md / user/user.md (default 30%), ±5 points;
                         «нет» - no avatar shots at all. Counts avatar + overlay: both need a HeyGen clip (credits)
-  own recording         (the video folder has self/take.json, selfrec.py) the person - 50%, ±5 points
-  montage               the rest: motion + broll + image + product + clip; in own recordings also overlay
-                        (graphics over the person in the background), the recording costs nothing
+  live recording        (the video folder has self/take.json, selfrec.py) the person - 50%, montage - 70%, ±5 points:
+                        overlay (graphics over the person) counts in both, so they overlap by about 20%
+  montage               the rest: motion + broll + image + product + clip; in live recordings also overlay
   image (static pictures: photos, screenshots, illustrations)   at most 10% of the video, taken from montage
   product (shots of the user's product)   only reported; a minimum only from an own scenario («товар 30%»)
   clip (fragments of popular videos, footage.py clip)   10-20% when the user wants them («Вставки из роликов: да»
@@ -32,25 +32,24 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import style  # noqa: E402
+from guard import reel  # noqa: E402
 from shared import kp_home  # noqa: E402
+from storyboard import board  # noqa: E402
 
 TYPES = ["avatar", "overlay", "motion", "broll", "image", "product", "clip"]
 NAMES = {"avatar": "аватар", "overlay": "графика поверх", "motion": "моушн-дизайн", "broll": "видео-перебивки",
          "image": "картинки", "product": "товар", "clip": "вставки из роликов"}
-SELF_SHARE = 50.0
+SELF_SHARE = 50.0  # live recording: avatar + overlay
+SELF_MONTAGE = 70.0  # live recording: overlay + everything without the person
 IMAGE_MAX = 10.0
 AVATAR_TOL = 5.0
 CLIP_RANGE = (10.0, 20.0)
 
 
 def field(path: Path, name: str) -> str | None:
-    """Value of a «Поле: значение» line in user/user.md / topic.md."""
-    try:
-        text = path.read_text(encoding="utf-8-sig")
-    except OSError:
-        return None
-    m = re.search(rf"^\s*[-*]?\s*\**{re.escape(name)}\**\s*:\s*(.+)$", text, re.M | re.I)
-    return m.group(1).strip() if m else None
+    """Value of a «Поле: значение» line in user/user.md, topic.md or a scenario."""
+    return style.line_value(style.text_of(path), name)
 
 
 def progress(folder: Path) -> dict:
@@ -103,9 +102,9 @@ def targets(folder: Path) -> dict:
         if clips:
             break
     sc = scenario(folder) or {}
-    common = {"product_mode": "product" in sc, "free": bool(sc.get("free")), "scenario": sc.get("name"),
+    common = {"free": bool(sc.get("free")), "scenario": sc.get("name"),
               "image_max": sc.get("image", IMAGE_MAX), "product_min": sc.get("product"),
-              "clips_wanted": bool(clips and re.match(r"\s*(да|yes|\+|\d)", clips, re.I))}
+              "montage": None, "clips_wanted": bool(clips and re.match(r"\s*(да|yes|\+|\d)", clips, re.I))}
     is_self = (folder / "self" / "take.json").is_file()
     if "avatar" in sc:
         return {"avatar": sc["avatar"], "avatar_source": f"свой сценарий «{sc['name']}»", "self": is_self, **common}
@@ -114,7 +113,7 @@ def targets(folder: Path) -> dict:
     if not is_self and (folder / "self" / "voice.json").is_file():
         return {"avatar": 0.0, "avatar_source": "записан только голос", "self": False, **common}
     if is_self:
-        return {"avatar": SELF_SHARE, "avatar_source": "своя запись — 50 на 50", "self": True, **common}
+        return {"avatar": SELF_SHARE, "avatar_source": "живая запись", "self": True, **common, "montage": SELF_MONTAGE}
     return {"avatar": avatar, "avatar_source": raw or "по умолчанию 30%", "self": False, **common}
 
 
@@ -125,32 +124,24 @@ def main() -> int:
         except Exception:
             pass
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--folder", required=True, type=Path, help="папка ролика")
+    ap.add_argument("--folder", required=True, type=reel, help="папка ролика")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args()
-    sb_path = a.folder / "storyboard" / "storyboard.json"
-    try:
-        sb = json.loads(sb_path.read_text(encoding="utf-8-sig"))
-    except (OSError, ValueError) as e:
-        print(f"ОШИБКА: не прочитать {sb_path}: {e}", file=sys.stderr)
-        return 1
+    scenes = board(a.folder)["scenes"]
     secs = {t: 0.0 for t in TYPES}
     unknown = []
-    for s in sb.get("scenes", []):
-        d = max(0.0, float(s.get("end", 0)) - float(s.get("start", 0)))
+    for s in scenes:
+        d = s["end"] - s["start"]
         t = s.get("shot")
         if t not in secs:
             unknown.append(s.get("id"))
             t = "motion"
         secs[t] += d
     total = sum(secs.values())
-    if total <= 0:
-        print("ОШИБКА: в раскадровке нет сцен с длительностью", file=sys.stderr)
-        return 1
     pct = {t: round(100 * v / total, 1) for t, v in secs.items()}
     tg = targets(a.folder)
-    person = pct["avatar"] if tg["self"] else round(100 * (secs["avatar"] + secs["overlay"]) / total, 1)
-    montage = round(100 - person, 1)
+    person = round(100 * (secs["avatar"] + secs["overlay"]) / total, 1)
+    montage = round(100 - (pct["avatar"] if tg["self"] else person), 1)
     who = "человек" if tg["self"] else "аватар"
     problems = []
     if tg["free"]:
@@ -158,23 +149,22 @@ def main() -> int:
     elif tg["avatar"] == 0 and person > 0:
         problems.append(f"аватар {person}%, а цель — без человека в кадре ({tg['avatar_source']})")
     elif tg["avatar"] > 0 and abs(person - tg["avatar"]) > AVATAR_TOL:
-        problems.append(f"{who} в кадре {person}%" + ("" if tg["self"] else " (сцены avatar и overlay)") + f" — цель {tg['avatar']:g}% ±{AVATAR_TOL:g}")
+        problems.append(f"{who} в кадре {person}%" + f" (сцены avatar и overlay) — цель {tg['avatar']:g}% ±{AVATAR_TOL:g}")
+    if tg["montage"] and abs(montage - tg["montage"]) > AVATAR_TOL:
+        problems.append(f"монтаж {montage}% (всё, кроме сцен avatar) — цель {tg['montage']:g}% ±{AVATAR_TOL:g}")
     if pct["image"] > tg["image_max"] and not tg["free"]:
         problems.append(f"картинки {pct['image']}% — не больше {tg['image_max']:g}%")
     if tg["clips_wanted"] and not tg["free"] and not CLIP_RANGE[0] <= pct["clip"] <= CLIP_RANGE[1]:
         problems.append(f"вставки из роликов {pct['clip']}% — по просьбе пользователя {CLIP_RANGE[0]:g}–{CLIP_RANGE[1]:g}%")
-    if tg["product_mode"] and not tg["free"] and pct["product"] < tg["product_min"]:
+    if tg["product_min"] and not tg["free"] and pct["product"] < tg["product_min"]:
         problems.append(f"товар {pct['product']}% — в своём сценарии не меньше {tg['product_min']:g}%")
     if unknown:
         problems.append(f"у сцен {', '.join(map(str, unknown))} нет типа shot из {'|'.join(TYPES)} (посчитаны как моушн)")
-    out = {"total_s": round(total, 2), "seconds": {t: round(v, 2) for t, v in secs.items()}, "percent": pct,
-           "person_percent": person, "montage_percent": montage, "targets": {"avatar": tg["avatar"], "avatar_tolerance": AVATAR_TOL,
+    out = {"total_s": round(total, 2), "percent": pct,
+           "person_percent": person, "montage_percent": montage, "targets": {"avatar": tg["avatar"], "montage": tg["montage"],
            "image_max": None if tg["free"] else tg["image_max"],
-           "product_min": tg["product_min"] if tg["product_mode"] and not tg["free"] else None,
+           "product_min": None if tg["free"] else tg["product_min"],
            "clip_range": list(CLIP_RANGE) if tg["clips_wanted"] and not tg["free"] else None},
-           "avatar_source": tg["avatar_source"], "product_mode": tg["product_mode"], "scenario": tg["scenario"],
-           "no_targets": tg["free"],
-           "self_recording": tg["self"],
            "problems": problems}
     qa = a.folder / "qa"
     qa.mkdir(exist_ok=True)
@@ -191,8 +181,10 @@ def main() -> int:
         if tg["free"]:
             print("Целей нет: " + ("в своём сценарии «Доли: нет»" if tg["scenario"] else "свой формат") + " — доли только для отчёта")
         else:
-            print(f"Цель: {who} {tg['avatar']:g}% ({tg['avatar_source']}), картинки ≤ {tg['image_max']:g}%"
-                  + (f", товар ≥ {tg['product_min']:g}%" if tg["product_mode"] else "")
+            print(f"Цель: {who} {tg['avatar']:g}% ({tg['avatar_source']})"
+                  + (f", монтаж {tg['montage']:g}%, вместе — {tg['avatar'] + tg['montage'] - 100:g}%" if tg["montage"] else "")
+                  + f", картинки ≤ {tg['image_max']:g}%"
+                  + (f", товар ≥ {tg['product_min']:g}%" if tg["product_min"] else "")
                   + (f", вставки из роликов {CLIP_RANGE[0]:g}–{CLIP_RANGE[1]:g}%" if tg["clips_wanted"] else ""))
         print("ok" if not problems else "НЕ СХОДИТСЯ:\n  " + "\n  ".join(problems))
     return 4 if problems else 0

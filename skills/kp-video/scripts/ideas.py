@@ -16,6 +16,7 @@ import argparse
 import contextlib
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -118,6 +119,8 @@ def change(topic: Path, idea, fields: dict, by_user: bool = False) -> None:
             raise ValueError("по этой идее уже делается ролик")
         for k, v in fields.items():
             v = v.strip() if isinstance(v, str) else v
+            if k in ("video", "threads") and isinstance(v, str):  # the studio knows a reel by the name of its folder
+                v = re.split(r"[\\/]", v.rstrip("\\/"))[-1]
             if v == "":
                 x.pop(k, None)
             else:
@@ -152,6 +155,12 @@ def put_back(topic: Path, place: int, record: dict) -> None:
 
 # ---------- command line ----------
 
+def topic_dir(value: str) -> Path:
+    """The topic from its folder or any path inside it, for example a reel."""
+    p = Path(value).expanduser().resolve()
+    return next((x for x in (p, *p.parents) if x.parent.name == "topics"), p)
+
+
 def cmd_list(a) -> None:
     data = [x for x in load(a.topic / FILE) if isinstance(x, dict)]
     if not data:
@@ -182,7 +191,7 @@ def cmd_set(a) -> None:
         fields[k] = float(v) if k == "duration_s" and v else v
     ids = [x["id"] for x in load(a.topic / FILE) if isinstance(x, dict) and str(x.get("id")) == a.id]
     if not ids:
-        raise ValueError(f"нет идеи {a.id}: ideas.py list")
+        raise ValueError(f"нет идеи {a.id}, есть: " + (", ".join(str(x.get("id")) for x in load(a.topic / FILE) if isinstance(x, dict)) or "банк пуст"))
     change(a.topic, ids[0], fields)
     print(f"идея {a.id} обновлена")
 
@@ -194,7 +203,7 @@ def main() -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name, fn in (("list", cmd_list), ("add", cmd_add), ("set", cmd_set)):
         p = sub.add_parser(name)
-        p.add_argument("topic", type=Path, help="папка темы: <проект>/topics/<тема>")
+        p.add_argument("topic", type=topic_dir, help="папка темы: <проект>/topics/<тема>")
         p.set_defaults(fn=fn)
         if name == "add":
             p.add_argument("file")

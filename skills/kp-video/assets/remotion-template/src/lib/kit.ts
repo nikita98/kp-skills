@@ -5,15 +5,18 @@ import type {Brand, Kit} from '../types';
 // Two areas. Text, numbers, captions, a logo to read - inside SAFE_BOX: the apps cover the rest with their interface.
 // Objects, photos, shapes, large charts, the person's body - FRAME_BOX, the whole frame, and may run past its edges:
 // graphics squeezed into SAFE_BOX leave the lower third of the frame empty.
+/** @brief */
 export const SAFE = {left: 70, right: 180, top: 250, bottom: 670} as const;
 export const WIDTH = 1080;
 export const HEIGHT = 1920;
+/** @brief */
 export const SAFE_BOX = {
   left: SAFE.left,
   top: SAFE.top,
   width: WIDTH - SAFE.left - SAFE.right, // 830
   height: HEIGHT - SAFE.top - SAFE.bottom, // 1000
 };
+/** @brief */
 export const FRAME_BOX = {left: 0, top: 0, width: WIDTH, height: HEIGHT};
 
 export const KIT_DEFAULTS: Required<Kit> = {
@@ -107,7 +110,7 @@ export const color = (brand: Brand, value: string | undefined, fallback = 'light
   return brand.palette[v] ?? v;
 };
 
-// "#RRGGBB" + opacity -> rgba(); other CSS colors fall back to black with that opacity.
+/** @brief "#RRGGBB" + opacity -> rgba(); other CSS colors fall back to black with that opacity */
 export const withAlpha = (css: string, a: number): string => {
   const m = /^#([0-9a-f]{6})$/i.exec(css.trim());
   if (!m) return `rgba(0, 0, 0, ${a})`;

@@ -11,7 +11,7 @@ import type {Caption} from '@remotion/captions';
 import {useVideo} from '../lib/context';
 import {fitWords} from '../lib/fit';
 import {SAFE, SAFE_BOX, HEIGHT, withAlpha} from '../lib/kit';
-import {endsSentence, glueNumbers, lineText} from '../lib/numbers';
+import {endsSentence, glueWords, lineText, startFrames} from '../lib/captions';
 import {layoutBox} from './Avatar';
 
 export const CaptionsLayer: React.FC = () => {
@@ -22,14 +22,18 @@ export const CaptionsLayer: React.FC = () => {
   const pages = useMemo(
     () =>
       createTikTokStyleCaptions({
-        // A new page after the end of a sentence; never inside a number ("1 миллиард 400 миллионов").
-        captions: glueNumbers(data.captions as Caption[]).map((cap) =>
+        // A new page after the end of a sentence; never inside a number ("1 миллиард 400 миллионов") or a name ("Liquid Death").
+        captions: glueWords(data.captions as Caption[]).map((cap) =>
           endsSentence(cap.text) ? {...cap, pageBreakAfter: true} : cap,
         ),
         combineTokensWithinMilliseconds: k.combine_ms ?? 800,
         breakOnSilenceAfterMilliseconds: 500,
       }).pages,
     [data.captions, k.combine_ms],
+  );
+  const starts = useMemo(
+    () => startFrames(pages, data.storyboard.scenes.map((s) => Math.round(s.start * data.fps)), data.fps),
+    [pages, data.storyboard, data.fps],
   );
 
   if (k.enabled === false) return null;
@@ -48,11 +52,11 @@ export const CaptionsLayer: React.FC = () => {
         ? {bottom: HEIGHT - seam + 20}
         : {bottom: SAFE.bottom + (k.bottom_px ?? 40)};
 
-  const page = pages.find((p) => t >= p.startMs && t < p.startMs + p.durationMs);
+  const page = pages[starts.findLastIndex((from) => frame >= from)];
   if (!page || page.tokens.length === 0) return null;
   const last = page.tokens[page.tokens.length - 1];
   if (t > last.toMs + (k.hold_ms ?? 600)) return null;
-  let activeIndex = -1;
+  let activeIndex = 0;
   page.tokens.forEach((tok, i) => {
     if (t >= tok.fromMs) activeIndex = i;
   });
@@ -61,9 +65,9 @@ export const CaptionsLayer: React.FC = () => {
   const chars = page.text.length;
   const base = k.size ?? 84;
   let size = Math.round(base * Math.max(0.6, Math.min(1, 22 / Math.max(chars, 1))));
-  // The words of a number joined by a non-breaking space count as one word.
+  // The words of a number or a name joined by a non-breaking space count as one word.
   const texts = lineText(page.tokens);
-  const room = SAFE_BOX.width - 2 * (k.stroke_px ?? 10) - (scene?.captions_plate ? 52 : 0);
+  const room = SAFE_BOX.width - 2 * (k.stroke_px ?? 10);
   size = fitWords(texts.join(''), {family: fonts[k.font ?? 'display'], weight: k.weight ?? 700, size, room, uppercase: k.uppercase});
 
   return (
@@ -92,9 +96,10 @@ export const CaptionsLayer: React.FC = () => {
             whiteSpace: 'pre-wrap',
             overflowWrap: 'normal',
             maxWidth: SAFE_BOX.width,
-            ...(scene?.captions_plate
-              ? {background: withAlpha(c(k.stroke, 'bg'), 0.78), borderRadius: 20, padding: '6px 26px 12px', boxSizing: 'border-box'}
-              : {}),
+            boxSizing: 'content-box', // Remotion sets border-box for the whole page
+            flexShrink: 0,
+            // Its padding goes beyond the text: the lines break as without a plate.
+            ...(scene?.captions_plate ? {background: withAlpha(c(k.stroke, 'bg'), 0.78), borderRadius: 20, padding: '6px 26px 12px'} : {}),
           }}
         >
           {page.tokens.map((tok, i) => {

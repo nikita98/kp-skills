@@ -115,7 +115,6 @@ export type Storyboard = {
   // "none": no voice-over, music and on-screen text only (no audio/voice.wav, no words.json);
   // the video lasts until the end of the last scene.
   voice?: 'none' | null;
-  size?: [number, number];
   scenes: Scene[];
   music?: MusicSpec | null;
   cover?: CoverSpec | null;
@@ -214,7 +213,6 @@ export type Kit = {
 
 export type Brand = {
   palette: Palette;
-  accent_approved?: boolean;
   fonts: Record<FontRole, string>;
   font_weights?: Partial<Record<FontRole, string[]>>;
   // own font files, relative to brand.json: {"display": "fonts/MyFont.ttf"}; the name stays in "fonts"

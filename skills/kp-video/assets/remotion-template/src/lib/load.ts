@@ -1,4 +1,4 @@
-// Loads video data from public/<video_id>/ (copied there by `npm run sync`)
+// Loads video data from public/<video_id>/ (copied there by scripts/sync-video.mjs)
 // and computes the composition duration from audio/words.json
 // (storyboard "voice": "none" - music only: from the end of the last scene).
 import type {CalculateMetadataFunction} from 'remotion';
@@ -22,7 +22,7 @@ import {BRAND_DIR, videoFile, brandFile} from './paths';
 // video id = <topic>_<folder>; the topic is separate in videos.json, a folder name may hold "_" too
 const SYNC_HINT = (id: string) => {
   const topic = (registry as RegistryEntry[]).find((e) => e.id === id)?.topic;
-  return `Run: npm run sync -- ${topic ? `../topics/${topic}/videos/${id.slice(topic.length + 1)}` : '<video folder>'}`;
+  return `Run render.py sync --folder ${topic ? `topics/${topic}/videos/${id.slice(topic.length + 1)}` : '<video folder>'}`;
 };
 
 const fetchJson = async <T>(url: string, label: string, hint: string, optional = false): Promise<T | null> => {
@@ -38,29 +38,19 @@ const fetchJson = async <T>(url: string, label: string, hint: string, optional =
   }
 };
 
-// words.json -> captions.json format, used when captions.json is missing.
-const wordsToCaptions = (words: WordsFile['words']): CaptionItem[] =>
-  words.map((w, i) => ({
-    text: (i ? ' ' : '') + w.text,
-    startMs: Math.round(w.start * 1000),
-    endMs: Math.round(w.end * 1000),
-    timestampMs: Math.round((w.start + w.end) * 500),
-    confidence: null,
-  }));
-
 export const loadVideoData = async (videoId: string): Promise<VideoData> => {
   const hint = SYNC_HINT(videoId);
   const entry = (registry as RegistryEntry[]).find((e) => e.id === videoId);
   const v = (rel: string) => videoFile(videoId, rel);
 
-  const storyboardFile = await fetchJson<Storyboard>(v('storyboard/storyboard.json'), 'storyboard.json', hint, true);
-  const noVoice = storyboardFile?.voice === 'none';
+  const storyboard = (await fetchJson<Storyboard>(v('storyboard/storyboard.json'), 'storyboard.json', hint))!;
+  const noVoice = storyboard.voice === 'none';
   const [wordsFile, captionsFile, segmentsFile, assetsFile, brandJson, metaFile] =
     await Promise.all([
       noVoice
         ? Promise.resolve<WordsFile>({words: [], duration: 0})
         : fetchJson<WordsFile>(v('audio/words.json'), `${videoId}/audio/words.json`, hint),
-      fetchJson<CaptionItem[]>(v('audio/captions.json'), 'captions.json', hint, true),
+      noVoice ? Promise.resolve<CaptionItem[]>([]) : fetchJson<CaptionItem[]>(v('audio/captions.json'), 'captions.json', hint),
       fetchJson<Segment[]>(v('avatar/segments.json'), 'segments.json', hint, true),
       fetchJson<Asset[]>(v('assets/assets.json'), 'assets.json', hint, true),
       fetchJson<Brand>(brandFile('brand.json'), `${BRAND_DIR}/brand.json`, hint),
@@ -75,7 +65,6 @@ export const loadVideoData = async (videoId: string): Promise<VideoData> => {
   if (metaFile?.brand && brand.synced_from !== metaFile.brand) {
     throw new Error(`public/_brand holds the brand of another topic (${brand.synced_from}), this video needs ${metaFile.brand}. ${hint}`);
   }
-  const storyboard: Storyboard = storyboardFile ?? {scenes: []};
   const fps = storyboard.fps ?? 30;
   const kit = mergeKit(brand.kit, entry?.kit);
   const meta = metaFile ?? {};
@@ -100,7 +89,7 @@ export const loadVideoData = async (videoId: string): Promise<VideoData> => {
     videoId,
     fps,
     words,
-    captions: noVoice ? [] : captionsFile ?? wordsToCaptions(words),
+    captions: captionsFile!,
     segments: segmentsFile ?? [],
     storyboard: {...storyboard, scenes: storyboard.scenes ?? []},
     assets: assetsFile ?? [],
@@ -130,7 +119,7 @@ export const calculateCoverMetadata: CalculateMetadataFunction<VideoProps> = asy
   return {fps: data.fps, width: 1080, height: 1920, props: {...props, data}};
 };
 
-// Asset id ("a03") or relative path ("assets/music.mp3") -> relative path in the video folder.
+/** @brief Asset id ("a03") or relative path ("assets/music.mp3") -> relative path in the video folder, for file() */
 export const assetPath = (data: VideoData, idOrFile: string | undefined): string | null => {
   if (!idOrFile) return null;
   const asset = data.assets.find((a) => a.id === idOrFile);

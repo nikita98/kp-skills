@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One check of a finished video before it is shown to the user (references/stages/check.md) and in evals:
+"""One check of a finished video before it is shown to the user (references/stages/check.md):
 file parameters and loudness (qa.py), screen-time shares (shares.py), cover. Writes <video folder>/qa/final_check.json.
 
   python check_final.py --folder <video folder> [--video out/final_v2.mp4] [--json]
@@ -15,13 +15,13 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
 import subprocess
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from guard import protect, require_unchanged  # noqa: E402  approved files are checked by the script itself
+import texts  # noqa: E402
+from guard import file_of, newest, reel, require_unchanged  # noqa: E402  approved files are checked by the script itself
 
 HERE = Path(__file__).resolve().parent
 CRITICAL = {"duration", "resolution", "fps", "video_codec", "audio_codec", "loudness_i", "true_peak"}
@@ -32,12 +32,6 @@ def run(args: list[str]) -> subprocess.CompletedProcess:
     return subprocess.run([sys.executable, *args], capture_output=True, text=True, encoding="utf-8", errors="replace")
 
 
-def newest(folder: Path, kind: str) -> Path | None:
-    files = [(int(m.group(1)), p) for p in (folder / "out").glob(f"{kind}_v*.mp4")
-             if (m := re.match(rf"{kind}_v(\d+)\.mp4$", p.name))]
-    return max(files)[1] if files else None
-
-
 def main() -> int:
     for s in (sys.stdout, sys.stderr):
         try:
@@ -45,17 +39,17 @@ def main() -> int:
         except Exception:
             pass
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--folder", required=True, type=Path, help="папка ролика")
+    ap.add_argument("--folder", required=True, type=reel, help="папка ролика")
     ap.add_argument("--video", type=Path, help="по умолчанию — последний out/final_vN.mp4")
     ap.add_argument("--draft", action="store_true", help="черновик out/draft_vN.mp4: без размера, громкости и обложки")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args()
-    folder = a.folder.resolve()
+    folder = a.folder
     kind = "draft" if a.draft else "final"
     require_unchanged(folder, "проверка готового ролика")
-    video = (folder / a.video if a.video and not a.video.is_absolute() else a.video) or newest(folder, kind)
+    video = file_of(folder, a.video) if a.video else newest(folder, f"out/{kind}_v*.mp4")
     if not video or not video.is_file():
-        print(f"ОШИБКА: нет ролика (out/{kind}_vN.mp4) в {folder}", file=sys.stderr)
+        print(f"ОШИБКА: нет ролика (out/{kind}_vN.mp4) в {folder}: " + texts.command("render.py", kind, "--folder", folder), file=sys.stderr)
         return 1
     qa_dir = folder / "qa" / "draft" if a.draft else folder / "qa"
     qa_dir.mkdir(parents=True, exist_ok=True)
@@ -96,7 +90,7 @@ def main() -> int:
 
     # 3. cover
     if not a.draft and not list((folder / "out").glob("cover*.png")):
-        warns.append("нет обложки out/cover_vN.png (npm run cover)")
+        warns.append("нет обложки: " + texts.command("render.py", "cover", "--folder", folder))
 
     result = {"video": str(video.relative_to(folder)) if video.is_relative_to(folder) else str(video),
               "ok": not fails, "failures": fails, "warnings": warns,

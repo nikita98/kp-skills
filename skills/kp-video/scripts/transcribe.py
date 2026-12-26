@@ -4,11 +4,11 @@
   python transcribe.py files <video or audio> [more…] [--out-dir <folder>]     competitor videos without subtitles:
                                                                                <name>.transcript.json, .srt, .txt
                                                                                (a file without sound does not stop the rest)
-  python transcribe.py voice --folder <video folder> --script script/script_v2.json [--audio audio/voice.wav]
-                             [--pron <project>/user/pronunciation.json]
+  python transcribe.py voice --folder <video folder>
         voice-over WITHOUT HeyGen timings (user's own recording, another TTS): audio/words.json and audio/captions.json
         in the skill's format (words of the SCRIPT with timings of the recognized speech) + audio/words_check.json:
         script words the recognizer did not hear and heard words that are not in the script - check them.
+        The script is the newest script/script_vN.json (--script: another one), the sound - audio/voice.wav (--audio).
 Common: --model large-v3-turbo (default), --language ru (auto - detect), --force.
 
 Shared, not per project (scripts/shared.py):
@@ -32,6 +32,8 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import texts  # noqa: E402
+from guard import file_of, protect, reel, script_of  # noqa: E402
 from shared import die, use_shared_python  # noqa: E402
 
 MODELS = ["large-v3-turbo", "large-v3", "medium", "small", "base", "tiny"]
@@ -164,17 +166,8 @@ def norm(w: str) -> str:
 
 def cmd_voice(a, model) -> int:
     import heygen  # same script text, markup and word builder as the HeyGen voice-over
-    d = Path(a.folder)
-    audio = d / (a.audio or "audio/voice.wav")
-    script = d / a.script if not Path(a.script).is_absolute() else Path(a.script)
-    if not audio.is_file():
-        die(f"нет {audio}")
-    pron = json.loads(Path(a.pron).read_text(encoding="utf-8-sig")) if a.pron else {}
-    display, tts, mp = heygen.build_texts(heygen.apply_pron(heygen.load_script_text(script), pron))
-    out = audio.parent
-    if (out / "words.json").exists() and not a.force:
-        die(f"{out / 'words.json'} уже есть (таймкоды HeyGen?). Заменить распознаванием — --force: прежние файлы "
-            "перенесутся в audio/old/<время>/")
+    d, audio, out = a.folder, a.audio, a.audio.parent
+    display, tts, mp = heygen.build_texts(heygen.apply_pron(heygen.load_script_text(a.script), heygen.load_pron(d)))
 
     t0 = time.time()
     segs, _lang, dur = recognize(model, audio, a.lang)
@@ -186,6 +179,9 @@ def cmd_voice(a, model) -> int:
     def shown(s0: int) -> str:  # the subtitle word ({2|два} -> "2") for a TTS word
         di = mp[s0]
         return next((n for a_, b_, n in disp_spans if a_ <= di < b_), "")
+
+    def shown_at(s0: int) -> int:
+        return next((a_ for a_, b_, _ in disp_spans if a_ <= mp[s0] < b_), -1 - s0)
 
     def close(i: int, j: int) -> bool:  # recognized differently but the same spoken word: case ending, digits
         h = norm(heard[j]["text"])
@@ -214,6 +210,9 @@ def cmd_voice(a, model) -> int:
                              w["start"] + (w["end"] - w["start"]) * (c + 1) / n)
         matched_tts.add(i)
         matched_heard.add(j)
+    # {29|двадцать девять}: whisper writes «29», one of the spoken words is enough for the whole number
+    heard_spans = {shown_at(tts_words[i][0]) for i in matched_tts}
+    matched_tts |= {i for i, w in enumerate(tts_words) if shown_at(w[0]) in heard_spans}
     words = heygen.words_from_times(display, mp, times)
     not_heard = [tts[s0:s1] for i, (s0, s1, _) in enumerate(tts_words) if i not in matched_tts]
     extra = [f"{w['text']} ({w['start']:.1f} с)" for i, w in enumerate(heard) if i not in matched_heard]
@@ -241,7 +240,7 @@ def cmd_voice(a, model) -> int:
     if extra:
         print(f"  Услышано, но нет в сценарии ({len(extra)}): " + ", ".join(extra[:20]) + (" …" if len(extra) > 20 else ""))
     if any((d / "self" / n).is_file() for n in ("take.json", "voice.json")) and not (out / "voice_clean.json").is_file():
-        print("ЗАМЕТКА: голос записи не обработан — clean_voice.py --folder <папка ролика>; таймкоды от этого не изменятся.")
+        print("ЗАМЕТКА: голос записи не обработан, таймкоды от обработки не изменятся: " + texts.command("clean_voice.py", "--folder", d))
     if share < 0.85:
         print("ПРОВЕРИТЬ: совпало меньше 85% — озвучка может не соответствовать сценарию (другая версия текста, "
               "оговорки). Сверь с пользователем до субтитров и монтажа.")
@@ -261,10 +260,9 @@ def main() -> int:
     p.add_argument("files", nargs="+", type=Path)
     p.add_argument("--out-dir", help="куда писать (по умолчанию рядом с файлом)")
     p = sub.add_parser("voice")
-    p.add_argument("--folder", required=True, help="папка ролика")
-    p.add_argument("--script", required=True, help="сценарий script/script_vN.json (путь от папки ролика)")
-    p.add_argument("--audio", help="озвучка, путь от папки ролика (по умолчанию audio/voice.wav)")
-    p.add_argument("--pron", help="pronunciation.json проекта, если озвучка делалась с ним")
+    p.add_argument("--folder", required=True, type=reel, help="папка ролика")
+    p.add_argument("--script", help="по умолчанию — последний script/script_vN.json")
+    p.add_argument("--audio", default="audio/voice.wav", help="озвучка (audio/voice.wav)")
     for p in sub.choices.values():
         p.add_argument("--model", default="large-v3-turbo", help=f"{', '.join(MODELS)} (по умолчанию large-v3-turbo)")
         p.add_argument("--language", dest="lang", default="ru", help="язык речи; auto — определить")
@@ -274,6 +272,14 @@ def main() -> int:
     for f in getattr(a, "files", []):
         if not f.is_file():
             die(f"нет файла {f}")
+    if a.cmd == "voice":  # everything that can stop it - before the model is loaded
+        a.audio, a.script = file_of(a.folder, a.audio), script_of(a.folder, a.script)
+        words = a.audio.parent / "words.json"
+        if not a.audio.is_file():
+            die(f"нет {a.audio}: сначала " + texts.command("selfrec.py", "prepare", "--folder", a.folder, "<файл записи>"))
+        protect(a.folder, [words, words.with_name("captions.json")], "слова озвучки")
+        if words.exists() and not a.force:
+            die(f"{words} уже есть. Запись или сценарий изменились — повтори с --force: прежние файлы перенесутся в audio/old/<время>/")
     use_shared_python(["faster_whisper", "numpy"], "whisper")
     model = load_model(a.model)
     return {"files": cmd_files, "voice": cmd_voice}[a.cmd](a, model)
